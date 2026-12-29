@@ -1,195 +1,452 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8">
+<html lang="fr">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jarvis, prototype</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
-:root{color-scheme:dark;--bg:#040a14;--fg:#e8f4ff;--dim:#8aa6bf;--acc:#6fd3ff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-*{box-sizing:border-box}html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:12px;gap:10px}
+:root{
+  color-scheme:dark;
+  --bg:#040a14;--fg:#e8f4ff;--dim:#8aa6bf;--acc:#6fd3ff;
+  --card:#0b1a2b;--border:#24415c;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+:root.light{
+  color-scheme:light;
+  --bg:#f0f4f8;--fg:#1a2a3a;--dim:#5a7a9a;--acc:#0066cc;
+  --card:#ffffff;--border:#ccddee;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg);color:var(--fg);
+  font:16px system-ui,sans-serif;
+  display:flex;flex-direction:column;align-items:center;
+  padding:12px;gap:10px;
+}
 canvas{width:min(100%,340px);aspect-ratio:1;flex:0 1 auto;min-height:0}
-#log{flex:1 1 0;min-height:80px;overflow:auto;width:100%;max-width:520px;text-align:center;white-space:pre-wrap}
-.u{color:var(--acc)}#st{color:var(--dim);font-size:14px;text-align:center}
+#log{
+  flex:1 1 0;min-height:80px;overflow:auto;
+  width:100%;max-width:520px;text-align:center;white-space:pre-wrap;
+}
+.u{color:var(--acc)}
+#st{color:var(--dim);font-size:14px;text-align:center}
 form{display:flex;gap:8px;width:100%;max-width:520px}
-input,button{font:inherit;border-radius:99px;border:1px solid #24415c;background:#0b1a2b;color:var(--fg);padding:11px 16px}
-input{flex:1;min-width:0}#mic{background:var(--acc);color:var(--bg);font-weight:600;padding:14px 34px}
+input,button{
+  font:inherit;border-radius:99px;
+  border:1px solid var(--border);
+  background:var(--card);color:var(--fg);
+  padding:11px 16px;
+}
+input{flex:1;min-width:0}
+#mic{background:var(--acc);color:var(--bg);font-weight:600;padding:14px 34px}
 #apiKeyForm{display:flex;gap:8px;width:100%;max-width:520px;margin-bottom:10px}
 #apiKeyForm input{flex:1}
 [hidden]{display:none!important}
-</style></head><body>
+
+/* Theme toggle */
+#themeToggle{
+  position:fixed;top:12px;right:12px;
+  background:var(--card);border:1px solid var(--border);
+  border-radius:50%;width:40px;height:40px;
+  display:flex;align-items:center;justify-content:center;
+  cursor:pointer;font-size:18px;z-index:1000;
+}
+
+/* Sound toggle */
+#soundToggle{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:99px;padding:8px 16px;cursor:pointer;
+  font-size:14px;
+}
+
+/* Suggestion chips */
+#chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;max-width:520px}
+.chip{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:99px;padding:8px 14px;cursor:pointer;
+  font-size:14px;color:var(--fg);
+}
+.chip:hover{border-color:var(--acc)}
+
+/* Busy indicator */
+#busyIndicator{
+  display:none;color:var(--acc);font-size:14px;text-align:center;
+}
+#busyIndicator.active{display:block}
+.spinner{
+  display:inline-block;width:14px;height:14px;
+  border:2px solid var(--acc);border-top-color:transparent;
+  border-radius:50%;animation:spin 0.6s linear infinite;
+  margin-right:6px;vertical-align:middle;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Card styles */
+.card{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:12px;padding:12px;margin:8px 0;
+  max-width:520px;text-align:left;
+}
+.card a{color:var(--acc);text-decoration:none}
+.card a:hover{text-decoration:underline}
+
+/* Action buttons */
+.action-btn{
+  display:inline-block;margin:8px;padding:10px 18px;
+  border:1px solid var(--acc);border-radius:99px;
+  color:var(--acc);text-decoration:none;cursor:pointer;
+  background:transparent;
+}
+.action-btn:hover{background:var(--acc);color:var(--bg)}
+
+/* Favorite button */
+.fav-btn{
+  background:transparent;border:1px solid var(--dim);
+  border-radius:99px;padding:4px 10px;cursor:pointer;
+  font-size:12px;color:var(--dim);margin-left:8px;
+}
+.fav-btn:hover{border-color:var(--acc);color:var(--acc)}
+.fav-btn.active{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+
+/* Share button */
+.share-btn{
+  background:var(--acc);color:var(--bg);border:none;
+  border-radius:99px;padding:8px 16px;cursor:pointer;
+  font-size:14px;margin:8px 4px;
+}
+</style>
+</head>
+<body>
+
+<button id="themeToggle" aria-label="Changer le thème">🌓</button>
+
 <canvas id="c" width="600" height="600" aria-hidden="true"></canvas>
 <div id="log" aria-live="polite">Bonjour, je suis Jarvis.</div>
 <div id="st"></div>
+<div id="busyIndicator"><span class="spinner"></span>Jarvis réfléchit...</div>
+
 <div id="apiKeyForm">
   <input id="apiKey" type="password" placeholder="Votre clé API Groq (gsk_...)" autocomplete="off">
   <button id="saveKey">Sauvegarder</button>
 </div>
-<button id="mic" hidden>Parler</button>
+
+<div id="chips">
+  <button class="chip" data-q="Quel temps fait-il ?">🌤️ Météo</button>
+  <button class="chip" data-q="Trouve un restaurant près de moi">🍽️ Resto</button>
+  <button class="chip" data-q="Mets de la musique">🎵 Musique</button>
+  <button class="chip" data-q="Itinéraire vers...">🗺️ Itinéraire</button>
+</div>
+
+<button id="soundToggle" aria-label="Activer/désactiver le son">🔊 Son activé</button>
+<button id="mic" hidden aria-label="Microphone, appuyez pour parler">Parler</button>
 <form id="f"><input id="q" placeholder="Ou écris ici…" autocomplete="off"><button>Envoyer</button></form>
+
 <script>
-const $=id=>document.getElementById(id),x=$('c').getContext('2d');
-let mode='idle',energy=0,listening=false,busy=false,heard='',hist=[];
-let apiKey=localStorage.getItem('groq_api_key')||'';
-const P=Array.from({length:700},(_,i)=>({a:Math.acos(1-2*(i+.5)/700),b:i*2.39996}));
-const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+// ===== Configuration =====
+const CONFIG = {
+  apps: {
+    google:  ['Google',  v => 'https://www.google.com/search?q=' + encodeURIComponent(v.texte)],
+    youtube: ['YouTube', v => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(v.texte)],
+    maps:    ['Maps',    v => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(v.texte)],
+    spotify: ['Spotify', v => 'https://open.spotify.com/search/' + encodeURIComponent(v.texte)],
+    whatsapp:['WhatsApp',v => 'https://wa.me/?text=' + encodeURIComponent(v.texte)],
+    mail:    ['Mail',    v => 'mailto:?subject=' + encodeURIComponent(v.titre||'') + '&body=' + encodeURIComponent(v.texte)],
+    agenda:  ['Agenda',  v => 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(v.titre||v.texte) + (v.debut&&v.fin?'&dates='+encodeURIComponent(v.debut+'/'+v.fin):'')]
+  },
+  locationKeywords: ['restaurant','resto','bar','hotel','hôtel','cafe','café','boulangerie','supermarché','pharmacie','à côté de','pres de','près de','near','around','dans','à ','vers'],
+  poiTypes: /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|italien|chinois|indien|kebab|sushi/i,
+  cuisineTypes: /(pizza|italien|chinois|indien|kebab|sushi|mexicain|thaï|thaïlandais|libanais|grec|japonais|coréen|vietnamien)/i,
+  maxHistory: 20,
+  speechTimeout: 30000
+};
+
+// ===== État =====
+const $ = id => document.getElementById(id);
+const x = $('c').getContext('2d');
+let mode='idle', energy=0, listening=false, busy=false, heard='';
+let hist = JSON.parse(localStorage.getItem('jarvis_hist')||'[]');
+let apiKey = localStorage.getItem('groq_api_key')||'';
+let soundEnabled = localStorage.getItem('jarvis_sound')!=='off';
+let theme = localStorage.getItem('jarvis_theme')||'dark';
+let favorites = JSON.parse(localStorage.getItem('jarvis_favs')||'[]');
+
+const P = Array.from({length:700},(_,i)=>({a:Math.acos(1-2*(i+.5)/700),b:i*2.39996}));
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ===== Thème =====
+function applyTheme(t){
+  document.documentElement.className = t==='light'?'light':'';
+  $('themeToggle').textContent = t==='light'?'☀️':'🌓';
+  localStorage.setItem('jarvis_theme',t);
+}
+applyTheme(theme);
+$('themeToggle').onclick = ()=>{
+  theme = theme==='dark'?'light':'dark';
+  applyTheme(theme);
+};
+
+// ===== Son =====
+function applySound(){
+  $('soundToggle').textContent = soundEnabled?'🔊 Son activé':'🔇 Son coupé';
+  localStorage.setItem('jarvis_sound',soundEnabled?'on':'off');
+}
+applySound();
+$('soundToggle').onclick = ()=>{ soundEnabled=!soundEnabled; applySound(); };
+
+// ===== Orbe de particules =====
 function draw(t){
- t=still?0:t/1000;
- const goal={idle:.05,listen:.5,think:.25,speak:.8}[mode];energy+=(goal-energy)*.08;
- x.clearRect(0,0,600,600);
- for(const p of P){
-  const r=190*(1+energy*.18*Math.sin(p.a*6+t*5)+.04*Math.sin(p.b+t)),b=p.b+t*(mode==='think'?1.6:.35);
-  const z=Math.sin(p.a)*Math.sin(b);
-  x.fillStyle=`rgba(111,211,255,${.3+.6*(z+1)/2})`;
-  x.fillRect(300+r*Math.sin(p.a)*Math.cos(b),300+r*Math.cos(p.a),3+z,3+z);
- }
- requestAnimationFrame(draw);
+  t = still?0:t/1000;
+  const goal = {idle:.05,listen:.5,think:.25,speak:.8}[mode];
+  energy += (goal-energy)*0.08;
+  x.clearRect(0,0,600,600);
+  for(const p of P){
+    const r = 190*(1+energy*0.18*Math.sin(p.a*6+t*5)+0.04*Math.sin(p.b+t));
+    const b = p.b + t*(mode==='think'?1.6:0.35);
+    const z = Math.sin(p.a)*Math.sin(b);
+    x.fillStyle = `rgba(111,211,255,${0.3+0.6*(z+1)/2})`;
+    x.fillRect(300+r*Math.sin(p.a)*Math.cos(b), 300+r*Math.cos(p.a), 3+z, 3+z);
+  }
+  requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
-function show(t,cls){const d=document.createElement('div');d.className=cls||'';d.textContent=t;$('log').append(d);$('log').scrollTop=1e9;return d}
-function speak(t){
- const s=window.speechSynthesis;
- if(!s){mode='idle';return}
- s.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';
- u.onstart=()=>mode='speak';u.onend=u.onerror=()=>mode='idle';
- mode='idle';s.speak(u);
+
+// ===== Utilitaires UI =====
+function show(t,cls){
+  const d = document.createElement('div');
+  d.className = cls||'';
+  d.textContent = t;
+  $('log').append(d);
+  $('log').scrollTop = 1e9;
+  return d;
 }
-const e=encodeURIComponent;
-const apps={
- google:['Google',v=>'https://www.google.com/search?q='+e(v.texte)],
- youtube:['YouTube',v=>'https://www.youtube.com/results?search_query='+e(v.texte)],
- maps:['Maps',v=>'https://www.google.com/maps/search/?api=1&query='+e(v.texte)],
- spotify:['Spotify',v=>'https://open.spotify.com/search/'+e(v.texte)],
- whatsapp:['WhatsApp',v=>'https://wa.me/?text='+e(v.texte)],
- mail:['Mail',v=>'mailto:?subject='+e(v.titre||'')+'&body='+e(v.texte)],
- agenda:['Agenda',v=>'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+e(v.titre||v.texte)+(v.debut&&v.fin?'&dates='+e(v.debut+'/'+v.fin):'')]
-};
-const tools=[{type:'function',function:{name:'preparer_action',description:'Affiche un bouton qui ouvre une application avec le contenu prérempli. La personne doit toucher le bouton puis valider elle-même. texte = recherche ou message. Apps disponibles : google (recherche web), youtube, maps, spotify, whatsapp, mail, agenda. Pour agenda : titre, debut et fin au format AAAAMMJJTHHMMSS.',
- parameters:{type:'object',properties:{app:{type:'string',enum:Object.keys(apps)},texte:{type:'string'},titre:{type:'string'},debut:{type:'string'},fin:{type:'string'}},required:['app','texte']}}}];
-async function executeTool(v){
-  if(!Object.hasOwn(apps,v.app))throw new Error('application inconnue');
-  // Redirect location-based searches from google to maps
-  const locationKeywords=['restaurant','resto','bar','hotel','hôtel','cafe','café','boulangerie','supermarché','pharmacie','à côté de','pres de','près de','near','around','dans','à ','vers'];
-  const textLower=(v.texte||'').toLowerCase();
-  const isLocationSearch=locationKeywords.some(kw=>textLower.includes(kw));
-  if(v.app==='google' && isLocationSearch){
-    v.app='maps';
+function showBusy(b){
+  $('busyIndicator').className = b?'active':'';
+}
+function setStatus(t){ $('st').textContent = t; }
+
+// ===== Synthèse vocale =====
+let speakTimeout = null;
+function speak(t){
+  if(!soundEnabled){ mode='idle'; return; }
+  const s = window.speechSynthesis;
+  if(!s){ mode='idle'; return; }
+  s.cancel();
+  clearTimeout(speakTimeout);
+  const u = new SpeechSynthesisUtterance(t);
+  u.lang = 'fr-FR';
+  u.onstart = ()=>{ mode='speak'; };
+  u.onend = u.onerror = ()=>{ mode='idle'; clearTimeout(speakTimeout); };
+  mode='idle';
+  // Small delay after cancel for browser compatibility
+  setTimeout(()=>{ s.speak(u); }, 100);
+  // Safety timeout
+  speakTimeout = setTimeout(()=>{ mode='idle'; s.cancel(); }, CONFIG.speechTimeout);
+}
+
+// ===== Historique persistant =====
+function saveHist(){
+  localStorage.setItem('jarvis_hist', JSON.stringify(hist.slice(-CONFIG.maxHistory)));
+}
+
+// ===== Favoris =====
+function toggleFavorite(poi){
+  const idx = favorites.findIndex(f=>f.name===poi.name && Math.abs(f.lat-poi.lat)<0.0001);
+  if(idx>=0){
+    favorites.splice(idx,1);
+  }else{
+    favorites.push(poi);
   }
-  const url=apps[v.app][1](v);
-  // For maps/google, display embedded OpenStreetMap iframe
-  if(v.app==='maps'||v.app==='google'){
+  localStorage.setItem('jarvis_favs', JSON.stringify(favorites));
+  return idx<0;
+}
+function isFavorite(poi){
+  return favorites.some(f=>f.name===poi.name && Math.abs(f.lat-poi.lat)<0.0001);
+}
+
+// ===== Partage =====
+function sharePOIs(pois, query){
+  const text = `J'ai trouvé ${pois.length} lieu(x) pour "${query}" via Jarvis:\n\n` +
+    pois.slice(0,10).map((p,i)=>`${i+1}. ${p.name}${p.addr?' - '+p.addr:''}`).join('\n');
+  if(navigator.share){
+    navigator.share({title:'Résultats Jarvis', text}).catch(()=>{});
+  }else{
+    navigator.clipboard.writeText(text).then(()=>{
+      setStatus('Liste copiée dans le presse-papier !');
+      setTimeout(()=>setStatus(''),3000);
+    }).catch(()=>{});
+  }
+}
+
+// ===== Exécution des outils =====
+async function executeTool(v){
+  if(!Object.hasOwn(CONFIG.apps, v.app)) throw new Error('application inconnue');
+
+  // Redirect location searches from google to maps
+  const textLower = (v.texte||'').toLowerCase();
+  const isLocationSearch = CONFIG.locationKeywords.some(kw=>textLower.includes(kw));
+  if(v.app==='google' && isLocationSearch) v.app='maps';
+
+  const url = CONFIG.apps[v.app][1](v);
+
+  // Maps/Google: show interactive map with POI markers
+  if(v.app==='maps' || v.app==='google'){
     try{
-      // Extract location from search text (e.g., "restaurant italien près de Coutances" -> "Coutances")
-      let geocodeQuery=v.texte;
-      const locationPatterns=[
+      // Extract location from search text
+      let geocodeQuery = v.texte;
+      const locationPatterns = [
         /(?:à côté de|près de|pres de|near|around|dans|à|vers)\s+(.+)/i,
         /(.+?)(?:\s+restaurant|\s+resto|\s+bar|\s+hôtel|\s+hotel|$)/i
       ];
       for(const pattern of locationPatterns){
-        const match=v.texte.match(pattern);
-        if(match && match[1]){geocodeQuery=match[1].trim();break;}
+        const match = v.texte.match(pattern);
+        if(match && match[1]){ geocodeQuery = match[1].trim(); break; }
       }
-      // Geocode the location using Nominatim (free, no API key)
-      const geoResponse=await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+e(geocodeQuery)+'&limit=1');
-      const geoData=await geoResponse.json();
+
+      // Geocode via Nominatim
+      const geoResponse = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(geocodeQuery)+'&limit=1');
+      const geoData = await geoResponse.json();
       if(geoData && geoData.length>0){
-        const cityLat=parseFloat(geoData[0].lat), cityLon=parseFloat(geoData[0].lon);
-        // Use Overpass API to find ALL restaurants/POI around the city
-        const isRestSearch=/restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|italien|chinois|indien|kebab|sushi/i.test(v.texte);
-        let overpassQuery='';
+        const cityLat = parseFloat(geoData[0].lat), cityLon = parseFloat(geoData[0].lon);
+
+        // Query Overpass for POI
+        const isRestSearch = CONFIG.poiTypes.test(v.texte);
+        let overpassQuery = '';
         if(isRestSearch){
-          const poiType=/restaurant|resto|pizza|italien|chinois|indien|kebab|sushi/i.test(v.texte)?'restaurant':/bar/i.test(v.texte)?'bar':/cafe|café/i.test(v.texte)?'cafe':/hotel|hôtel/i.test(v.texte)?'hotel':'restaurant';
-          overpassQuery=`[out:json];node["amenity"="${poiType}"](around:3000,${cityLat},${cityLon});out;`;
+          const poiType = /restaurant|resto|pizza|italien|chinois|indien|kebab|sushi/i.test(v.texte)?'restaurant'
+            : /bar/i.test(v.texte)?'bar'
+            : /cafe|café/i.test(v.texte)?'cafe'
+            : /hotel|hôtel/i.test(v.texte)?'hotel':'restaurant';
+          overpassQuery = `[out:json];node["amenity"="${poiType}"](around:3000,${cityLat},${cityLon});out;`;
         }
-        let pois=[];
+
+        let pois = [];
         if(overpassQuery){
           try{
-            const overpassResponse=await fetch('https://overpass-api.de/api/interpreter?data='+e(overpassQuery));
-            const overpassData=await overpassResponse.json();
+            const overpassResponse = await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(overpassQuery));
+            const overpassData = await overpassResponse.json();
             if(overpassData.elements && overpassData.elements.length>0){
-              // Filter by cuisine type if specified
-              const cuisineMatch=v.texte.match(/(pizza|italien|chinois|indien|kebab|sushi|mexicain|thaï|thaïlandais|libanais|grec|japonais|coréen|vietnamien)/i);
-              pois=overpassData.elements.filter(p=>p.tags?.name).map(p=>({
-                name:p.tags.name,
-                lat:p.lat,
-                lon:p.lon,
+              const cuisineMatch = v.texte.match(CONFIG.cuisineTypes);
+              pois = overpassData.elements.filter(p=>p.tags?.name).map(p=>({
+                name:p.tags.name, lat:p.lat, lon:p.lon,
                 cuisine:p.tags.cuisine||'',
                 addr:p.tags['addr:street']?p.tags['addr:street']+' '+(p.tags['addr:housenumber']||''):''
               }));
               if(cuisineMatch){
-                const cuisine=cuisineMatch[1].toLowerCase();
-                const filtered=pois.filter(p=>p.cuisine.toLowerCase().includes(cuisine)||p.name.toLowerCase().includes(cuisine));
-                if(filtered.length>0)pois=filtered;
+                const cuisine = cuisineMatch[1].toLowerCase();
+                const filtered = pois.filter(p=>p.cuisine.toLowerCase().includes(cuisine)||p.name.toLowerCase().includes(cuisine));
+                if(filtered.length>0) pois = filtered;
               }
             }
-          }catch(e){console.error('Overpass error:',e);}
+          }catch(e){ console.error('Overpass error:',e); }
         }
-        // Create Leaflet map with all POI markers
-        const mapId='map-'+Date.now();
-        const mapDiv=document.createElement('div');
-        mapDiv.id=mapId;
-        mapDiv.style.cssText='width:100%;max-width:520px;height:300px;border:1px solid #24415c;border-radius:12px;margin:8px 0';
+
+        // Create Leaflet map
+        const mapId = 'map-'+Date.now();
+        const mapDiv = document.createElement('div');
+        mapDiv.id = mapId;
+        mapDiv.style.cssText = 'width:100%;max-width:520px;height:300px;border:1px solid var(--border);border-radius:12px;margin:8px 0';
         $('log').append(mapDiv);
-        // Initialize Leaflet map
+
         setTimeout(()=>{
-          const map=L.map(mapId).setView([cityLat,cityLon],13);
+          const map = L.map(mapId).setView([cityLat,cityLon],13);
           L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
             attribution:'© OpenStreetMap contributors'
           }).addTo(map);
-          // Add markers for all POIs
-          const bounds=[];
+          const bounds = [];
           pois.forEach(p=>{
-            const marker=L.marker([p.lat,p.lon]).addTo(map);
-            marker.bindPopup('<strong>'+p.name+'</strong><br>'+(p.cuisine?p.cuisine+'<br>':'')+(p.addr?p.addr+'<br>':'')+'<a href="https://www.openstreetmap.org/?mlat='+p.lat+'&mlon='+p.lon+'#map=17/'+p.lat+'/'+p.lon+'" target="_blank">Voir plus</a>');
+            const marker = L.marker([p.lat,p.lon]).addTo(map);
+            const isFav = isFavorite(p);
+            marker.bindPopup(
+              `<strong>${p.name}</strong><br>`+
+              (p.cuisine?p.cuisine+'<br>':'')+
+              (p.addr?p.addr+'<br>':'')+
+              `<button class="fav-btn ${isFav?'active':''}" onclick="toggleFavoriteFromPopup('${p.name.replace(/'/g,"\\'")}',${p.lat},${p.lon})">${isFav?'★ Favori':'☆ Favori'}</button><br>`+
+              `<a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}" target="_blank">Voir plus</a>`
+            );
             bounds.push([p.lat,p.lon]);
           });
-          // Add city center marker
-          L.marker([cityLat,cityLon]).addTo(map).bindPopup('<strong>'+geocodeQuery+'</strong><br>Centre de recherche');
+          L.marker([cityLat,cityLon]).addTo(map).bindPopup(`<strong>${geocodeQuery}</strong><br>Centre de recherche`);
           bounds.push([cityLat,cityLon]);
-          // Fit map to show all markers
-          if(bounds.length>0)map.fitBounds(bounds,{padding:[20,20]});
+          if(bounds.length>0) map.fitBounds(bounds,{padding:[20,20]});
         },100);
-        // List all POIs found
+
+        // List POIs with actions
         if(pois.length>0){
-          const listDiv=document.createElement('div');
-          listDiv.style.cssText='margin:8px 0;padding:12px;background:#0b1a2b;border-radius:8px;max-width:520px';
-          let html='<strong>'+pois.length+' lieu(x) trouvé(s) :</strong><br>';
+          const listDiv = document.createElement('div');
+          listDiv.className = 'card';
+          let html = `<strong>${pois.length} lieu(x) trouvé(s) pour "${geocodeQuery}" :</strong><br>`;
+          html += `<button class="share-btn" onclick="sharePOIsFromLog(${JSON.stringify(pois).replace(/"/g,'&quot;')},'${geocodeQuery.replace(/'/g,"\\'")}')">📤 Partager</button>`;
           pois.slice(0,10).forEach((p,i)=>{
-            html+=`<br>${i+1}. <strong>${p.name}</strong>${p.cuisine?' ('+p.cuisine+')':''}${p.addr?'<br>&nbsp;&nbsp;'+p.addr:''}<br>&nbsp;&nbsp;<a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}" target="_blank" rel="noopener" style="color:#6fd3ff">Voir sur la carte</a>`;
+            const isFav = isFavorite(p);
+            html += `<br>${i+1}. <strong>${p.name}</strong>`+
+              `<button class="fav-btn ${isFav?'active':''}" onclick="toggleFavoriteFromLog(${JSON.stringify(p).replace(/"/g,'&quot;')},this)">${isFav?'★':'☆'}</button>`+
+              (p.cuisine?' ('+p.cuisine+')':'')+
+              (p.addr?'<br>&nbsp;&nbsp;'+p.addr:'')+
+              `<br>&nbsp;&nbsp;<a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}" target="_blank" rel="noopener">Voir sur la carte</a>`;
           });
-          if(pois.length>10)html+='<br><em>... et '+(pois.length-10)+' autres</em>';
-          listDiv.innerHTML=html;
+          if(pois.length>10) html += '<br><em>... et '+(pois.length-10)+' autres</em>';
+          listDiv.innerHTML = html;
           $('log').append(listDiv);
         }else{
-          const info=document.createElement('div');
-          info.style.cssText='margin:8px 0;padding:12px;background:#0b1a2b;border-radius:8px';
-          info.textContent='Aucun lieu trouvé autour de '+geocodeQuery;
+          const info = document.createElement('div');
+          info.className = 'card';
+          info.textContent = 'Aucun lieu trouvé autour de '+geocodeQuery;
           $('log').append(info);
         }
-        $('log').scrollTop=1e9;
-        return pois.length>0?pois.length+' lieu(x) affiché(s)':'Aucun lieu trouvé';
+        $('log').scrollTop = 1e9;
+        return pois.length>0 ? pois.length+' lieu(x) affiché(s)' : 'Aucun lieu trouvé';
       }
     }catch(err){
       console.error('Geocoding error:',err);
-      // Show error to user
-      const errDiv=document.createElement('div');
-      errDiv.style.cssText='margin:8px 0;padding:12px;background:#2a1a1a;border:1px solid #ff6b6b;border-radius:8px;color:#ff6b6b';
-      errDiv.textContent='Erreur carte: '+err.message;
+      const errDiv = document.createElement('div');
+      errDiv.className = 'card';
+      errDiv.style.cssText = 'border-color:#ff6b6b;color:#ff6b6b';
+      errDiv.textContent = 'Erreur carte: '+err.message;
       $('log').append(errDiv);
     }
-    // Fallback: simple link
-    const a=document.createElement('a');
-    a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Ouvrir '+apps[v.app][0]+' (carte indisponible)';
-    a.style.cssText='display:inline-block;margin:8px;padding:10px 18px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff;text-decoration:none';
+    // Fallback link
+    const a = document.createElement('a');
+    a.href = url; a.target='_blank'; a.rel='noopener';
+    a.className = 'action-btn';
+    a.textContent = 'Ouvrir '+CONFIG.apps[v.app][0]+' (carte indisponible)';
     $('log').append(a);
     return 'Carte indisponible, lien affiché.';
   }
-  const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Ouvrir '+apps[v.app][0];
-  a.style.cssText='display:inline-block;margin:8px;padding:10px 18px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff;text-decoration:none';
-  $('log').append(a);$('log').scrollTop=1e9;return 'Bouton affiché, rien n’est encore envoyé ni enregistré.';
+
+  // Other apps: simple link button
+  const a = document.createElement('a');
+  a.href = url; a.target='_blank'; a.rel='noopener';
+  a.className = 'action-btn';
+  a.textContent = 'Ouvrir '+CONFIG.apps[v.app][0];
+  $('log').append(a);
+  $('log').scrollTop = 1e9;
+  return 'Bouton affiché, rien n’est encore envoyé ni enregistré.';
 }
+
+// Global functions for onclick handlers
+window.toggleFavoriteFromPopup = function(name, lat, lon){
+  const poi = {name, lat, lon};
+  const added = toggleFavorite(poi);
+  setStatus(added?'Ajouté aux favoris':'Retiré des favoris');
+  setTimeout(()=>setStatus(''),2000);
+};
+window.toggleFavoriteFromLog = function(poi, btn){
+  const added = toggleFavorite(poi);
+  btn.className = 'fav-btn '+(added?'active':'');
+  btn.textContent = added?'★':'☆';
+};
+window.sharePOIsFromLog = function(pois, query){
+  sharePOIs(pois, query);
+};
+
+// ===== Appel API Groq =====
 async function askGroq(messages){
-  const response=await fetch('https://api.groq.com/openai/v1/chat/completions',{
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions',{
     method:'POST',
     headers:{
       'Content-Type':'application/json',
@@ -198,101 +455,156 @@ async function askGroq(messages){
     body:JSON.stringify({
       model:'openai/gpt-oss-120b',
       messages:messages,
-      tools:tools,
+      tools:[{type:'function',function:{
+        name:'preparer_action',
+        description:'Affiche un bouton/carte qui ouvre une application. Apps : google, youtube, maps, spotify, whatsapp, mail, agenda. Pour maps : mets SEULEMENT la ville dans texte.',
+        parameters:{type:'object',properties:{
+          app:{type:'string',enum:Object.keys(CONFIG.apps)},
+          texte:{type:'string'}, titre:{type:'string'},
+          debut:{type:'string'}, fin:{type:'string'}
+        },required:['app','texte']}
+      }}],
       tool_choice:'auto',
       temperature:0.7,
       max_tokens:500
     })
   });
   if(!response.ok){
-    const err=await response.json();
-    console.error('Groq API error:',err);
+    const err = await response.json();
     throw new Error(err.error?.message||'Erreur API Groq: '+response.status);
   }
-  const data=await response.json();
+  const data = await response.json();
   return data.choices[0].message;
 }
+
+// ===== Fonction principale =====
 async function ask(q){
- q=q.trim();if(!q||busy)return;
- if(!apiKey){$('st').textContent='Entrez votre clé API Groq ci-dessus.';return}
- busy=true;mode='think';$('log').textContent='';show(q,'u');const out=show('…');
- const msgs=[...hist.slice(-10),{role:'user',content:q}];
- const intro={role:'system',content:`Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. Pour agir dans une appli, utilise l'outil preparer_action puis dis de toucher le bouton. Pour une recherche web, utilise app='google'. Pour maps, utilise app='maps' et mets SEULEMENT la ville ou adresse dans texte (ex: "Coutances", "Tour Eiffel Paris"), pas la recherche complète. Tu ne peux ni lire les applis ni valider à la place de la personne : ne prétends jamais avoir fait une action. Date et heure : ${new Date().toLocaleString('fr-FR')}.`};
- try{
-  let responseMsg=await askGroq([intro,...msgs]);
-  // Handle tool calls
-  if(responseMsg.tool_calls && responseMsg.tool_calls.length>0){
-    for(const toolCall of responseMsg.tool_calls){
-      const args=JSON.parse(toolCall.function.arguments);
-      const result=await executeTool(args);
-      msgs.push(responseMsg);
-      msgs.push({role:'tool',tool_call_id:toolCall.id,content:result});
+  q = q.trim();
+  if(!q || busy) return;
+  if(!apiKey){ setStatus('Entrez votre clé API Groq ci-dessus.'); return; }
+
+  busy = true;
+  mode = 'think';
+  showBusy(true);
+  $('log').textContent = '';
+  show(q,'u');
+  const out = show('…');
+
+  const msgs = [...hist.slice(-10), {role:'user', content:q}];
+  const intro = {role:'system', content:
+    `Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. `+
+    `Pour agir dans une appli, utilise l'outil preparer_action. `+
+    `Pour une recherche web, utilise app='google'. `+
+    `Pour maps/restaurants/lieux, utilise app='maps' et mets SEULEMENT la ville ou adresse dans texte. `+
+    `Tu ne peux ni lire les applis ni valider à la place de la personne. `+
+    `Date et heure : ${new Date().toLocaleString('fr-FR')}.`
+  };
+
+  try{
+    let responseMsg = await askGroq([intro, ...msgs]);
+    if(responseMsg.tool_calls && responseMsg.tool_calls.length>0){
+      for(const toolCall of responseMsg.tool_calls){
+        const args = JSON.parse(toolCall.function.arguments);
+        const result = await executeTool(args);
+        msgs.push(responseMsg);
+        msgs.push({role:'tool', tool_call_id:toolCall.id, content:result});
+      }
+      responseMsg = await askGroq([intro, ...msgs]);
     }
-    responseMsg=await askGroq([intro,...msgs]);
+    out.textContent = responseMsg.content;
+    hist = [...msgs, {role:'assistant', content:responseMsg.content}].slice(-CONFIG.maxHistory);
+    saveHist();
+    setStatus('');
+    speak(responseMsg.content);
+  }catch(err){
+    mode='idle';
+    out.textContent='';
+    setStatus('Erreur: '+err.message);
+    console.error(err);
   }
-  out.textContent=responseMsg.content;
-  hist=[...msgs,{role:'assistant',content:responseMsg.content}];
-  $('st').textContent='';speak(responseMsg.content);
- }catch(err){
-  mode='idle';out.textContent='';
-  $('st').textContent='Erreur: '+err.message;
-  console.error(err);
- }
- busy=false;
+  busy = false;
+  showBusy(false);
 }
-$('f').onsubmit=e=>{e.preventDefault();const q=$('q').value;if(!busy){$('q').value='';ask(q)}};
+
+// ===== Événements =====
+$('f').onsubmit = e=>{
+  e.preventDefault();
+  const q = $('q').value;
+  if(!busy){ $('q').value=''; ask(q); }
+};
+
+// Scroll on input focus (mobile keyboard)
+$('q').addEventListener('focus', ()=>{
+  setTimeout(()=>{ $('q').scrollIntoView({behavior:'smooth', block:'center'}); }, 300);
+});
+
+// Suggestion chips
+document.querySelectorAll('.chip').forEach(chip=>{
+  chip.onclick = ()=>{
+    if(!busy) ask(chip.dataset.q);
+  };
+});
 
 // Web Speech API for dictation
-const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-let recognition=null;
+const SpeechRecognition = window.SpeechRecognition||window.webkitSpeechRecognition;
+let recognition = null;
 if(SpeechRecognition){
-  recognition=new SpeechRecognition();
-  recognition.continuous=true;
-  recognition.interimResults=true;
-  recognition.lang='fr-FR';
-  recognition.onresult=(event)=>{
-    let interim='',final='';
-    for(let i=event.resultIndex;i<event.results.length;i++){
-      const transcript=event.results[i][0].transcript;
-      if(event.results[i].isFinal)final+=transcript;
+  recognition = new SpeechRecognition();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = 'fr-FR';
+  recognition.onresult = (event)=>{
+    let interim='', final='';
+    for(let i=event.resultIndex; i<event.results.length; i++){
+      const transcript = event.results[i][0].transcript;
+      if(event.results[i].isFinal) final+=transcript;
       else interim+=transcript;
     }
-    if(interim)$('st').textContent=interim;
-    if(final){heard+=' '+final;$('st').textContent=heard;}
+    if(interim) setStatus(interim);
+    if(final){ heard+=' '+final; setStatus(heard); }
   };
-  recognition.onend=()=>{
-    listening=false;$('mic').textContent='Parler';
-    if(mode==='listen')mode='idle';
-    if(heard.trim()){ask(heard);heard='';}
+  recognition.onend = ()=>{
+    listening=false;
+    $('mic').textContent='Parler';
+    if(mode==='listen') mode='idle';
+    if(heard.trim()){ ask(heard); heard=''; }
   };
-  recognition.onerror=(event)=>{
-    $('st').textContent='Erreur micro: '+event.error;
-    listening=false;$('mic').textContent='Parler';
+  recognition.onerror = (event)=>{
+    setStatus('Erreur micro: '+event.error);
+    listening=false;
+    $('mic').textContent='Parler';
   };
-  $('mic').hidden=false;
+  $('mic').hidden = false;
 }
 
-$('mic').onclick=()=>{
- if(!recognition){$('st').textContent='Micro non supporté. Écris ta question.';return}
- if(listening){
-   recognition.stop();
- }else{
-   window.speechSynthesis&&speechSynthesis.cancel();
-   heard='';listening=true;$('mic').textContent='Terminé';mode='listen';
-   recognition.start();
- }
+$('mic').onclick = ()=>{
+  if(!recognition){ setStatus('Micro non supporté. Écris ta question.'); return; }
+  if(listening){
+    recognition.stop();
+  }else{
+    window.speechSynthesis && speechSynthesis.cancel();
+    heard=''; listening=true;
+    $('mic').textContent='Terminé';
+    mode='listen';
+    recognition.start();
+  }
 };
 
 // API Key management
-$('saveKey').onclick=()=>{
-  const key=$('apiKey').value.trim();
+$('saveKey').onclick = ()=>{
+  const key = $('apiKey').value.trim();
   if(key.startsWith('gsk_')){
-    apiKey=key;localStorage.setItem('groq_api_key',key);
-    $('apiKeyForm').hidden=true;$('st').textContent='Clé API sauvegardée !';
-    setTimeout(()=>$('st').textContent='',3000);
+    apiKey = key;
+    localStorage.setItem('groq_api_key', key);
+    $('apiKeyForm').hidden = true;
+    setStatus('Clé API sauvegardée !');
+    setTimeout(()=>setStatus(''),3000);
   }else{
-    $('st').textContent='Clé invalide (doit commencer par gsk_)';
+    setStatus('Clé invalide (doit commencer par gsk_)');
   }
 };
-if(apiKey){$('apiKeyForm').hidden=true;}
-</script></body></html>
+if(apiKey) $('apiKeyForm').hidden = true;
+
+</script>
+</body>
+</html>
