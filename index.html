@@ -66,8 +66,26 @@ const tools=[{type:'function',function:{name:'preparer_action',description:'Affi
  parameters:{type:'object',properties:{app:{type:'string',enum:Object.keys(apps)},texte:{type:'string'},titre:{type:'string'},debut:{type:'string'},fin:{type:'string'}},required:['app','texte']}}}];
 function executeTool(v){
   if(!Object.hasOwn(apps,v.app))throw new Error('application inconnue');
-  const a=document.createElement('a');a.href=apps[v.app][1](v);a.target='_blank';a.rel='noopener';a.textContent='Ouvrir '+apps[v.app][0];
-  a.style.cssText='display:inline-block;margin:8px;padding:10px 18px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff';
+  const url=apps[v.app][1](v);
+  // For maps, display embedded iframe instead of link
+  if(v.app==='maps'||v.app==='google'){
+    const iframe=document.createElement('iframe');
+    iframe.src=v.app==='maps'
+      ?'https://maps.google.com/maps?q='+e(v.texte)+'&output=embed'
+      :url;
+    iframe.style.cssText='width:100%;max-width:520px;height:300px;border:1px solid #24415c;border-radius:12px;margin:8px 0';
+    iframe.loading='lazy';
+    $('log').append(iframe);
+    // Also add a link to open in new tab
+    const a=document.createElement('a');
+    a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Ouvrir dans un nouvel onglet';
+    a.style.cssText='display:inline-block;margin:4px 8px;padding:8px 16px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff;text-decoration:none';
+    $('log').append(a);
+    $('log').scrollTop=1e9;
+    return 'Carte affichée. Vous pouvez l\'agrandir en touchant le lien.';
+  }
+  const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Ouvrir '+apps[v.app][0];
+  a.style.cssText='display:inline-block;margin:8px;padding:10px 18px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff;text-decoration:none';
   $('log').append(a);$('log').scrollTop=1e9;return 'Bouton affiché, rien n’est encore envoyé ni enregistré.';
 }
 async function askGroq(messages){
