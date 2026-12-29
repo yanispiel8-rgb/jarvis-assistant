@@ -467,6 +467,55 @@ async function askGroq(messages){
   return data.choices[0].message;
 }
 
+// ===== Détection d'intention côté client =====
+function detectAction(q){
+  const lower = q.toLowerCase();
+  
+  // Maps / restaurants / lieux
+  if(CONFIG.locationKeywords.some(kw=>lower.includes(kw)) ||
+     /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|chemin|route|où est/.test(lower)){
+    // Extract location
+    let location = q;
+    const patterns = [
+      /(?:à côté de|près de|pres de|near|around|dans|à|vers|pour|vers)\s+(.+)/i,
+      /(.+?)(?:\s+restaurant|\s+resto|\s+bar|\s+hôtel|\s+hotel|\s+pizza|$)/i
+    ];
+    for(const p of patterns){
+      const m = q.match(p);
+      if(m && m[1]){ location = m[1].trim(); break; }
+    }
+    return {app:'maps', texte:location};
+  }
+  
+  // YouTube / musique / vidéo
+  if(/youtube|vidéo|video|musique|song|chanson|clip/.test(lower)){
+    return {app:'youtube', texte:q};
+  }
+  
+  // Spotify / musique
+  if(/spotify|musique|playlist|album/.test(lower)){
+    return {app:'spotify', texte:q};
+  }
+  
+  // WhatsApp / message
+  if(/whatsapp|message|envoyer.*à|texter/.test(lower)){
+    return {app:'whatsapp', texte:q};
+  }
+  
+  // Email
+  if(/email|e-mail|mail|courriel/.test(lower)){
+    return {app:'mail', texte:q};
+  }
+  
+  // Agenda / rendez-vous
+  if(/agenda|rendez-vous|rdv|calendrier|évenement|evenement/.test(lower)){
+    return {app:'agenda', texte:q, titre:q};
+  }
+  
+  // Default: Google search
+  return {app:'google', texte:q};
+}
+
 // ===== Fonction principale =====
 async function ask(q){
   q = q.trim();
@@ -480,58 +529,54 @@ async function ask(q){
   show(q,'u');
   const out = show('…');
 
+  // Detect action client-side
+  const action = detectAction(q);
+  const isAction = action.app !== 'google' ||
+    CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|email|agenda|rdv/.test(q.toLowerCase());
+
+  if(isAction){
+    // Execute action directly, then get LLM confirmation
+    out.textContent = 'J\'exécute l\'action...';
+    try{
+      await executeTool(action);
+      // Get brief confirmation from LLM
+      const msgs = [{role:'user', content:q}];
+      const intro = {role:'system', content:
+        `Tu es Jarvis. L'utilisateur a demandé : "${q}". `+
+        `L'action a été exécutée (bouton/carte affiché). `+
+        `Réponds en une phrase brève en français pour confirmer.`
+      };
+      const responseMsg = await askGroq([intro, ...msgs]);
+      out.textContent = responseMsg.content;
+      hist = [...hist, {role:'user', content:q}, {role:'assistant', content:responseMsg.content}].slice(-CONFIG.maxHistory);
+      saveHist();
+      setStatus('');
+      speak(responseMsg.content);
+    }catch(err){
+      out.textContent='';
+      setStatus('Erreur: '+err.message);
+      console.error(err);
+    }
+    busy = false;
+    showBusy(false);
+    return;
+  }
+
+  // Simple question: just get LLM response
   const msgs = [...hist.slice(-10), {role:'user', content:q}];
   const intro = {role:'system', content:
-    `Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. `+
-    `Si la personne veut ouvrir une application ou faire une recherche, termine ta réponse avec un JSON sur une nouvelle ligne au format : `+
-    `{"action":"nom_app","texte":"recherche ou ville"}. `+
-    `Apps disponibles : google, youtube, maps, spotify, whatsapp, mail, agenda. `+
-    `Pour maps/restaurants/lieux, utilise "maps" et mets SEULEMENT la ville dans texte. `+
-    `Pour une recherche web classique, utilise "google". `+
-    `Exemple : "Je vais ouvrir Google Maps pour vous.\n{\"action\":\"maps\",\"texte\":\"Coutances\"}" `+
-    `Tu ne peux ni lire les applis ni valider à la place de la personne. `+
+    `Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, de façon brève et utile. `+
     `Date et heure : ${new Date().toLocaleString('fr-FR')}.`
   };
 
   try{
-    let responseMsg = await askGroq([intro, ...msgs]);
-    let content = responseMsg.content;
-    
-    // Check for JSON action at the end of the response
-    const jsonMatch = content.match(/\{[^{}]*"action"[^{}]*\}/);
-    if(jsonMatch){
-      try{
-        const action = JSON.parse(jsonMatch[0]);
-        if(action.action && CONFIG.apps[action.action]){
-          // Remove JSON from displayed text
-          content = content.replace(jsonMatch[0],'').trim();
-          out.textContent = content;
-          // Execute the action
-          await executeTool(action);
-          // Ask LLM for a follow-up confirmation
-          msgs.push({role:'assistant', content:content});
-          msgs.push({role:'user', content:'Action exécutée. Confirme brièvement à l\'utilisateur.'});
-          const followUp = await askGroq([intro, ...msgs]);
-          if(followUp.content){
-            const finalOut = show(followUp.content);
-            hist = [...msgs, {role:'assistant', content:followUp.content}].slice(-CONFIG.maxHistory);
-            saveHist();
-            setStatus('');
-            speak(followUp.content);
-          }
-          busy = false;
-          showBusy(false);
-          return;
-        }
-      }catch(e){ console.error('JSON parse error:',e); }
-    }
-    
-    // No action, just display response
-    out.textContent = content;
-    hist = [...msgs, {role:'assistant', content:content}].slice(-CONFIG.maxHistory);
+    const responseMsg = await askGroq([intro, ...msgs]);
+    out.textContent = responseMsg.content;
+    hist = [...msgs, {role:'assistant', content:responseMsg.content}].slice(-CONFIG.maxHistory);
     saveHist();
     setStatus('');
-    speak(content);
+    speak(responseMsg.content);
   }catch(err){
     mode='idle';
     out.textContent='';
