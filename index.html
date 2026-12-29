@@ -2,6 +2,8 @@
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jarvis, prototype</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
 :root{color-scheme:dark;--bg:#040a14;--fg:#e8f4ff;--dim:#8aa6bf;--acc:#6fd3ff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
@@ -122,13 +124,31 @@ async function executeTool(v){
             }
           }catch(e){console.error('Overpass error:',e);}
         }
-        // Create OpenStreetMap embed iframe centered on city
-        const bbox=(cityLon-0.03)+','+(cityLat-0.03)+','+(cityLon+0.03)+','+(cityLat+0.03);
-        const iframe=document.createElement('iframe');
-        iframe.src='https://www.openstreetmap.org/export/embed.html?bbox='+bbox+'&layer=mapnik';
-        iframe.style.cssText='width:100%;max-width:520px;height:300px;border:1px solid #24415c;border-radius:12px;margin:8px 0';
-        iframe.loading='lazy';
-        $('log').append(iframe);
+        // Create Leaflet map with all POI markers
+        const mapId='map-'+Date.now();
+        const mapDiv=document.createElement('div');
+        mapDiv.id=mapId;
+        mapDiv.style.cssText='width:100%;max-width:520px;height:300px;border:1px solid #24415c;border-radius:12px;margin:8px 0';
+        $('log').append(mapDiv);
+        // Initialize Leaflet map
+        setTimeout(()=>{
+          const map=L.map(mapId).setView([cityLat,cityLon],13);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+            attribution:'© OpenStreetMap contributors'
+          }).addTo(map);
+          // Add markers for all POIs
+          const bounds=[];
+          pois.forEach(p=>{
+            const marker=L.marker([p.lat,p.lon]).addTo(map);
+            marker.bindPopup('<strong>'+p.name+'</strong><br>'+(p.cuisine?p.cuisine+'<br>':'')+(p.addr?p.addr+'<br>':'')+'<a href="https://www.openstreetmap.org/?mlat='+p.lat+'&mlon='+p.lon+'#map=17/'+p.lat+'/'+p.lon+'" target="_blank">Voir plus</a>');
+            bounds.push([p.lat,p.lon]);
+          });
+          // Add city center marker
+          L.marker([cityLat,cityLon]).addTo(map).bindPopup('<strong>'+geocodeQuery+'</strong><br>Centre de recherche');
+          bounds.push([cityLat,cityLon]);
+          // Fit map to show all markers
+          if(bounds.length>0)map.fitBounds(bounds,{padding:[20,20]});
+        },100);
         // List all POIs found
         if(pois.length>0){
           const listDiv=document.createElement('div');
