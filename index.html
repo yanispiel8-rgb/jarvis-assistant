@@ -284,6 +284,36 @@ function sharePOIs(pois, query){
 
 // ===== Exécution des outils =====
 async function executeTool(v){
+  if(v.app==='music_both'){
+    // Show both Spotify and YouTube buttons
+    const spotifyUrl = 'https://open.spotify.com/search/'+encodeURIComponent(v.texte);
+    const youtubeUrl = 'https://www.youtube.com/results?search_query='+encodeURIComponent(v.texte);
+    
+    const container = document.createElement('div');
+    container.style.cssText = 'margin:8px 0;text-align:center';
+    
+    const spotifyBtn = document.createElement('a');
+    spotifyBtn.href = spotifyUrl;
+    spotifyBtn.target = '_blank';
+    spotifyBtn.rel = 'noopener';
+    spotifyBtn.className = 'action-btn';
+    spotifyBtn.textContent = '🎵 Spotify';
+    spotifyBtn.style.cssText += 'background:#1DB954;color:#fff;border-color:#1DB954';
+    
+    const youtubeBtn = document.createElement('a');
+    youtubeBtn.href = youtubeUrl;
+    youtubeBtn.target = '_blank';
+    youtubeBtn.rel = 'noopener';
+    youtubeBtn.className = 'action-btn';
+    youtubeBtn.textContent = '▶️ YouTube';
+    youtubeBtn.style.cssText += 'background:#FF0000;color:#fff;border-color:#FF0000';
+    
+    container.append(spotifyBtn, youtubeBtn);
+    $('log').append(container);
+    $('log').scrollTop = 1e9;
+    return 'Boutons Spotify et YouTube affichés.';
+  }
+  
   if(!Object.hasOwn(CONFIG.apps, v.app)) throw new Error('application inconnue');
 
   // Redirect location searches from google to maps
@@ -504,13 +534,29 @@ function detectAction(q){
     return {app:'maps', texte:location};
   }
   
-  // YouTube / musique / vidéo
-  if(/youtube|vidéo|video|musique|song|chanson|clip/.test(lower)){
+  // YouTube / Spotify / musique - show both links for general music requests
+  if(/musique|music|chanson|song|playlist|album|titre/.test(lower)){
+    // Check if specific platform mentioned
+    const wantsSpotify = /spotify/.test(lower);
+    const wantsYoutube = /youtube|vidéo|video|clip/.test(lower);
+    
+    if(wantsSpotify && !wantsYoutube){
+      return {app:'spotify', texte:q};
+    }
+    if(wantsYoutube && !wantsSpotify){
+      return {app:'youtube', texte:q};
+    }
+    // General music request: show both
+    return {app:'music_both', texte:q};
+  }
+  
+  // YouTube / vidéo spécifique
+  if(/youtube|vidéo|video|clip/.test(lower)){
     return {app:'youtube', texte:q};
   }
   
-  // Spotify / musique
-  if(/spotify|musique|playlist|album/.test(lower)){
+  // Spotify spécifique
+  if(/spotify|playlist|album/.test(lower)){
     return {app:'spotify', texte:q};
   }
   
@@ -550,7 +596,7 @@ async function ask(q){
   const action = detectAction(q);
   const isAction = action.app !== 'google' ||
     CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
-    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|email|agenda|rdv/.test(q.toLowerCase());
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|email|agenda|rdv|musique|music|chanson|playlist|album/.test(q.toLowerCase());
 
   if(isAction){
     // Execute action directly, then get LLM confirmation
