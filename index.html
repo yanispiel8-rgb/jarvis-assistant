@@ -540,6 +540,12 @@ if('Notification' in window && Notification.permission==='default'){
 
 // ===== Exécution des outils =====
 async function executeTool(v){
+  // Dashboard split view
+  if(v.app==='dashboard'){
+    await showDashboard(v.weatherCity, v.routeOrigin, v.routeDest);
+    return `Dashboard : météo ${v.weatherCity} + itinéraire ${v.routeOrigin} → ${v.routeDest}`;
+  }
+  
   // Weather 7 days with chart
   if(v.app==='weather7'){
     const data = await getWeather7Days(v.texte);
@@ -981,6 +987,18 @@ function detectAction(q){
     const textToTranslate = q.replace(/traduis|traduction|translate|en|en|to|anglais|espagnol|français|english|spanish/gi,'').trim();
     return {app:'translate', texte:textToTranslate, target};
   }
+  // Dashboard split view
+  if(/dashboard|split|écran|ecran|côte à côte|côte a cote/.test(lower)){
+    let weatherCity = 'Paris', routeOrigin = 'Paris', routeDest = 'Namur';
+    const weatherMatch = q.match(/(?:météo|meteo|temps)\s+(?:à|à|pour)\s+(\w+)/i);
+    if(weatherMatch) weatherCity = weatherMatch[1];
+    const routeMatch = q.match(/(?:itinéraire|itinerary|route)\s+(?:de\s+)?(\w+)\s*(?:vers|à|-)?\s*(\w+)/i);
+    if(routeMatch){
+      routeOrigin = routeMatch[1];
+      if(routeMatch[2]) routeDest = routeMatch[2];
+    }
+    return {app:'dashboard', weatherCity, routeOrigin, routeDest, texte:q};
+  }
   
   // Itinéraire
   if(/itinéraire|itinerary|chemin|route|comment aller|directions|trajet/.test(lower)){
@@ -988,7 +1006,8 @@ function detectAction(q){
     const patterns = [
       /(?:de|depuis)\s+(.+?)\s+(?:vers|à|pour)\s+(.+)/i,
       /(.+?)\s+(?:vers|à|pour|->|→)\s+(.+)/i,
-      /itinéraire\s+(?:de\s+)?(.+?)\s+(?:vers|à)\s+(.+)/i
+      /itinéraire\s+(?:de\s+)?(.+?)\s+(?:vers|à)\s+(.+)/i,
+      /(.+?)\s*[-–]\s*(.+)/i // "Paris-Strasbourg" with dash
     ];
     for(const p of patterns){
       const m = q.match(p);
@@ -1095,7 +1114,7 @@ async function ask(q){
   const action = detectAction(q);
   const isAction = action.app !== 'google' ||
     CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
-    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder|photo|image|prévision|7 jours|week-end/.test(q.toLowerCase());
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder|photo|image|prévision|7 jours|week-end|dashboard|split|écran/.test(q.toLowerCase());
 
   if(isAction){
     out.textContent = 'J\'exécute...';
@@ -1377,7 +1396,15 @@ const KNOWN_CITIES = {
   'londres': {lat:51.5074, lon:-0.1278, name:'Londres'},
   'berlin': {lat:52.5200, lon:13.4050, name:'Berlin'},
   'madrid': {lat:40.4168, lon:-3.7038, name:'Madrid'},
-  'rome': {lat:41.9028, lon:12.4964, name:'Rome'}
+  'rome': {lat:41.9028, lon:12.4964, name:'Rome'},
+  'strasbourg': {lat:48.5734, lon:7.7521, name:'Strasbourg'},
+  'nice': {lat:43.7102, lon:7.2620, name:'Nice'},
+  'rennes': {lat:48.1173, lon:-1.6778, name:'Rennes'},
+  'toulon': {lat:43.1242, lon:5.9280, name:'Toulon'},
+  'grenoble': {lat:45.1885, lon:5.7245, name:'Grenoble'},
+  'dijon': {lat:47.3220, lon:5.0415, name:'Dijon'},
+  'angers': {lat:47.4784, lon:-0.5632, name:'Angers'},
+  'montpellier': {lat:43.6108, lon:3.8767, name:'Montpellier'}
 };
 
 async function geocodeWithFallback(query){
@@ -1522,14 +1549,26 @@ function applyApiEconomy(){
 }
 applyApiEconomy();
 
-// ===== Contacts (simulated - uses recent messages) =====
+// ===== Contacts (extracts names from recent messages) =====
 function getRecentContacts(){
-  // Extract names from recent draft messages
-  const recent = hist.filter(m=>m.role==='user' && /envoie|message|whatsapp|snapchat|sms/i.test(m.content));
+  const recent = hist.filter(m=>m.role==='user');
   const contacts = [];
   recent.forEach(m=>{
-    const match = m.content.match(/(?:à|à)\s+(\w+)/i);
-    if(match && match[1]) contacts.push(match[1]);
+    // Pattern: "à Enzo", "à mom", "envoyer à Jean", etc.
+    const patterns = [
+      /(?:à|à|envoyer\s+\w+\s+à|message\s+\w+\s+à)\s+(\w+)/i,
+      /(?:envoie|envoyer|texter)\s+(?:un\s+message\s+)?(?:à|à)\s+(\w+)/i
+    ];
+    for(const p of patterns){
+      const match = m.content.match(p);
+      if(match && match[1]){
+        const name = match[1].trim();
+        if(name.length>1 && !/^(mon|ma|mon|le|la|les|un|une|des)$/i.test(name)){
+          contacts.push(name);
+        }
+        break;
+      }
+    }
   });
   return [...new Set(contacts)].slice(0,5);
 }
@@ -1577,7 +1616,7 @@ document.addEventListener('touchend', (e)=>{
 }, {passive:true});
 
 // ===== Dashboard split view (weather + route side by side) =====
-async function showDashboard(){
+async function showDashboard(weatherCity = 'Paris', routeOrigin = 'Paris', routeDest = 'Namur'){
   const container = document.createElement('div');
   container.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;max-width:520px;margin:8px 0';
   
@@ -1585,31 +1624,31 @@ async function showDashboard(){
   const weatherCard = document.createElement('div');
   weatherCard.className = 'card';
   weatherCard.style.cssText = 'margin:0;max-width:none';
-  weatherCard.innerHTML = '<strong>🌤 Météo</strong><br>Chargement...';
+  weatherCard.innerHTML = `<strong>🌤 Météo ${weatherCity}</strong><br>Chargement...`;
   container.append(weatherCard);
   
   // Right: Route
   const routeCard = document.createElement('div');
   routeCard.className = 'card';
   routeCard.style.cssText = 'margin:0;max-width:none';
-  routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Chargement...';
+  routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>Chargement...`;
   container.append(routeCard);
   
   $('log').append(container);
   $('log').scrollTop = 1e9;
   
-  // Load weather for Paris (default)
-  const w = await getWeather('Paris');
+  // Load weather
+  const w = await getWeather(weatherCity);
   if(w){
     weatherCard.innerHTML = `<strong>${weatherEmoji(w.code)} ${w.city}</strong><br>🌡 ${w.temp}°C · 💨 ${w.wind} km/h`;
   }else{
-    weatherCard.innerHTML = '<strong>🌤 Météo</strong><br>Indisponible';
+    weatherCard.innerHTML = `<strong>🌤 Météo ${weatherCity}</strong><br>Indisponible`;
   }
   
-  // Load route Paris -> Namur (default)
+  // Load route
   try{
-    const orig = await geocodeWithFallback('Paris');
-    const dest = await geocodeWithFallback('Namur');
+    const orig = await geocodeWithFallback(routeOrigin);
+    const dest = await geocodeWithFallback(routeDest);
     if(orig && dest){
       const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${orig.lon},${orig.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
       const osrmR = await fetch(osrmUrl);
@@ -1617,15 +1656,15 @@ async function showDashboard(){
       if(osrmD.routes && osrmD.routes.length>0){
         const km = (osrmD.routes[0].distance/1000).toFixed(0);
         const min = Math.round(osrmD.routes[0].duration/60);
-        routeCard.innerHTML = `<strong>🗺 Paris → Namur</strong><br>📍 ${km} km · ⏱ ${min} min`;
+        routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>📍 ${km} km · ⏱ ${min} min`;
       }else{
-        routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Indisponible';
+        routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>Pas de route`;
       }
     }else{
-      routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Indisponible';
+      routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>Ville introuvable`;
     }
   }catch(e){
-    routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Erreur';
+    routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>Erreur`;
   }
 }
 
