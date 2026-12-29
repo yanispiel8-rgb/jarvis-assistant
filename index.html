@@ -890,6 +890,14 @@ function detectAction(q){
     if(looksLikeRoute) return {app:'route', origin:words[0], destination:words.slice(1).join(' '), texte:q};
   }
   
+  // WhatsApp / Snapchat / SMS / message - check BEFORE maps (to avoid 'à' matching location)
+  if(/whatsapp|snapchat|snap|sms|message|envoyer.*à|texter/.test(lower)){
+    let platform = 'whatsapp';
+    if(/snapchat|snap/.test(lower)) platform = 'snapchat';
+    else if(/sms|message texte/.test(lower)) platform = 'sms';
+    return {app:'draft_message', platform, texte:q};
+  }
+  
   // Maps / restaurants
   if(CONFIG.locationKeywords.some(kw=>lower.includes(kw)) || /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|où est/.test(lower)){
     let location = q;
@@ -915,12 +923,6 @@ function detectAction(q){
   
   if(/youtube|vidéo|video|clip/.test(lower)) return {app:'youtube', texte:q};
   if(/spotify|playlist|album/.test(lower)) return {app:'spotify', texte:q};
-  if(/whatsapp|snapchat|snap|sms|message|envoyer.*à|texter/.test(lower)){
-    let platform = 'whatsapp';
-    if(/snapchat|snap/.test(lower)) platform = 'snapchat';
-    else if(/sms|message texte/.test(lower)) platform = 'sms';
-    return {app:'draft_message', platform, texte:q};
-  }
   if(/email|e-mail|mail|courriel/.test(lower)) return {app:'mail', texte:q};
   if(/agenda|rendez-vous|rdv|calendrier|évenement|evenement/.test(lower)) return {app:'agenda', texte:q, titre:q};
   
