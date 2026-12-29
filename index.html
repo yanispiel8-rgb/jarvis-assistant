@@ -623,6 +623,18 @@ function detectAction(q){
     return {app:'route', origin:origin, destination:destination||origin, texte:q};
   }
   
+  // Bare "City1 City2" pattern (e.g., "paris namur") - treat as route
+  // Only if it's short (2-3 words) and doesn't match other action keywords
+  const words = q.trim().split(/\s+/);
+  const otherActionKeywords = /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|musique|music|youtube|spotify|whatsapp|email|agenda|meteo|météo|qui|quel|comment|pourquoi|où|quand|combien/i;
+  if(words.length>=2 && words.length<=3 && !otherActionKeywords.test(lower)){
+    // Check if both words look like place names (capitalized or known cities)
+    const looksLikeRoute = words.every(w=>w.length>2 && w.length<30);
+    if(looksLikeRoute){
+      return {app:'route', origin:words[0], destination:words.slice(1).join(' '), texte:q};
+    }
+  }
+  
   // Maps / restaurants / lieux
   if(CONFIG.locationKeywords.some(kw=>lower.includes(kw)) ||
      /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|où est/.test(lower)){
