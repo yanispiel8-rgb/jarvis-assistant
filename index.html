@@ -437,16 +437,14 @@ async function translate(text, targetLang){
 // ===== Météo détaillée =====
 async function getWeather(city){
   try{
-    // Geocode
-    const geoR = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(city)+'&limit=1');
-    const geoD = await geoR.json();
-    if(!geoD.length) return null;
-    const lat = parseFloat(geoD[0].lat), lon = parseFloat(geoD[0].lon);
+    const geo = await geocodeWithFallback(city);
+    if(!geo) return null;
+    const lat = geo.lat, lon = geo.lon;
     // Weather
     const wR = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&forecast_days=1&timezone=auto`);
     const wD = await wR.json();
     return {
-      city: geoD[0].display_name.split(',')[0],
+      city: geo.name.split(',')[0],
       temp: Math.round(wD.current.temperature_2m),
       code: wD.current.weather_code,
       wind: Math.round(wD.current.wind_speed_10m),
@@ -592,14 +590,9 @@ async function executeTool(v){
   // Route/itinéraire with OSRM
   if(v.app==='route'){
     try{
-      const geocode = async (query)=>{
-        const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(query)+'&limit=1');
-        const d = await r.json();
-        return d.length>0 ? {lat:parseFloat(d[0].lat), lon:parseFloat(d[0].lon), name:d[0].display_name} : null;
-      };
       const [orig, dest] = await Promise.all([
-        v.origin ? geocode(v.origin) : null,
-        geocode(v.destination)
+        v.origin ? geocodeWithFallback(v.origin) : null,
+        geocodeWithFallback(v.destination)
       ]);
       if(!dest) throw new Error('Destination introuvable: '+v.destination);
       const from = orig || dest;
@@ -1342,6 +1335,39 @@ function updateWakeButton(){
   if(btn) btn.textContent = wakeWordActive ? '👂 Wake ON' : '👂 Wake OFF';
 }
 
+// ===== Géocodage avec fallback pour grandes villes =====
+const KNOWN_CITIES = {
+  'paris': {lat:48.8566, lon:2.3522, name:'Paris'},
+  'namur': {lat:50.4674, lon:4.8719, name:'Namur'},
+  'amsterdam': {lat:52.3676, lon:4.9041, name:'Amsterdam'},
+  'lyon': {lat:45.7640, lon:4.8357, name:'Lyon'},
+  'marseille': {lat:43.2965, lon:5.3698, name:'Marseille'},
+  'bruxelles': {lat:50.8503, lon:4.3517, name:'Bruxelles'},
+  'lille': {lat:50.6292, lon:3.0573, name:'Lille'},
+  'bordeaux': {lat:44.8378, lon:-0.5792, name:'Bordeaux'},
+  'nantes': {lat:47.2184, lon:-1.5536, name:'Nantes'},
+  'toulouse': {lat:43.6047, lon:1.4442, name:'Toulouse'},
+  'londres': {lat:51.5074, lon:-0.1278, name:'Londres'},
+  'berlin': {lat:52.5200, lon:13.4050, name:'Berlin'},
+  'madrid': {lat:40.4168, lon:-3.7038, name:'Madrid'},
+  'rome': {lat:41.9028, lon:12.4964, name:'Rome'}
+};
+
+async function geocodeWithFallback(query){
+  // Try known cities first
+  const lower = query.toLowerCase().trim();
+  for(const [key, city] of Object.entries(KNOWN_CITIES)){
+    if(lower.includes(key)) return city;
+  }
+  // Fallback to Nominatim
+  try{
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(query)+'&limit=1');
+    const d = await r.json();
+    if(d.length>0) return {lat:parseFloat(d[0].lat), lon:parseFloat(d[0].lon), name:d[0].display_name};
+  }catch(e){ console.error('Nominatim error:',e); }
+  return null;
+}
+
 // ===== Mode discret =====
 let discreetMode = localStorage.getItem('jarvis_discreet')==='on';
 function applyDiscreet(){
@@ -1393,8 +1419,8 @@ speak = function(t){
 
 // ===== Commandes en cascade =====
 function parseCascade(q){
-  // Split by "puis", "ensuite", "et ensuite", " puis "
-  const parts = q.split(/\s+(?:puis|ensuite|et ensuite)\s+/i);
+  // Split by cascade separators: puis, ensuite, après, et ensuite
+  const parts = q.split(/\s+(?:puis|ensuite|après|et ensuite|alors)\s+/i);
   if(parts.length > 1){
     return parts.map(p=>p.trim()).filter(p=>p.length>0);
   }
@@ -1428,15 +1454,14 @@ window.showSuggestions = function(q){
 // ===== Météo 7 jours avec graphique =====
 async function getWeather7Days(city){
   try{
-    const geoR = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(city)+'&limit=1');
-    const geoD = await geoR.json();
-    if(!geoD.length) return null;
-    const lat = parseFloat(geoD[0].lat), lon = parseFloat(geoD[0].lon);
+    const geo = await geocodeWithFallback(city);
+    if(!geo) return null;
+    const lat = geo.lat, lon = geo.lon;
     const wR = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=temperature_2m_max,temperature_2m_min,weather_code&forecast_days=7&timezone=auto`);
     const wD = await wR.json();
     if(!wD.daily) return null;
     return {
-      city: geoD[0].display_name.split(',')[0],
+      city: geo.name.split(',')[0],
       days: wD.daily.time.map((date,i)=>({
         date,
         max: Math.round(wD.daily.temperature_2m_max[i]),
