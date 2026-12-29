@@ -180,6 +180,9 @@ body.discreet #log{font-size:18px;text-align:left}
   <button id="saveKey">Sauvegarder</button>
 </div>
 
+<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;width:100%;max-width:520px">
+  <button id="chipsToggle" onclick="toggleChips()" aria-label="Afficher/masquer les raccourcis" style="background:var(--card);border:1px solid var(--border);border-radius:99px;padding:6px 12px;font-size:14px;cursor:pointer;">💬 Raccourcis</button>
+</div>
 <div id="chips">
   <button class="chip" data-q="Quel temps fait-il ?">🌤️ Météo</button>
   <button class="chip" data-q="Trouve un restaurant près de moi">🍽️ Resto</button>
@@ -1942,6 +1945,21 @@ setTimeout(()=>{
   offlineCache.cacheWeather(userLocation.name);
   offlineCache.cacheNews();
 }, 10000);
+
+// ===== Chips toggle =====
+let chipsVisible = localStorage.getItem('jarvis_chips_visible')!=='off';
+function applyChipsVisibility(){
+  const chips = $('chips');
+  if(chips) chips.style.display = chipsVisible ? 'flex' : 'none';
+  const btn = $('chipsToggle');
+  if(btn) btn.textContent = chipsVisible ? '💬 Raccourcis' : '💬 +';
+  localStorage.setItem('jarvis_chips_visible', chipsVisible?'on':'off');
+}
+function toggleChips(){
+  chipsVisible = !chipsVisible;
+  applyChipsVisibility();
+}
+applyChipsVisibility();
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
