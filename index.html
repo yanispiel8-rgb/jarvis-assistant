@@ -199,6 +199,8 @@ body.discreet #log{font-size:18px;text-align:left}
 <div id="moreMenu" hidden style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
   <button onclick="showDashboard()">📱 Dashboard</button>
   <button onclick="showContacts()">👥 Contacts</button>
+  <button onclick="initGeolocation()">📍 GPS</button>
+  <button onclick="weatherAlertEnabled=!weatherAlertEnabled;localStorage.setItem('jarvis_weather_alert',weatherAlertEnabled?'on':'off');setStatus('Alerte météo '+(weatherAlertEnabled?'ON':'OFF'))">🌧️ Alerte</button>
   <button onclick="cycleTheme()">🎨 Thème</button>
   <button onclick="cycleVoice()">🗣️ Voix</button>
   <button onclick="toggleVoiceTranslate()">🌐 Trad</button>
@@ -540,6 +542,51 @@ if('Notification' in window && Notification.permission==='default'){
 
 // ===== Exécution des outils =====
 async function executeTool(v){
+  // Near me - use GPS location
+  if(v.app==='maps_near_me'){
+    const lat = v.lat, lon = v.lon;
+    // Query Overpass for restaurants near GPS position
+    try{
+      const overpassQuery = `[out:json];node["amenity"="restaurant"](around:2000,${lat},${lon});out;`;
+      const r = await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(overpassQuery));
+      const d = await r.json();
+      if(d.elements && d.elements.length>0){
+        const pois = d.elements.filter(p=>p.tags?.name).slice(0,10).map(p=>({
+          name:p.tags.name, lat:p.lat, lon:p.lon,
+          cuisine:p.tags.cuisine||'',
+          addr:p.tags['addr:street']?p.tags['addr:street']+' '+(p.tags['addr:housenumber']||''):''
+        }));
+        // Show map with markers
+        const mapId = 'nearme-'+Date.now();
+        const mapDiv = document.createElement('div');
+        mapDiv.id = mapId;
+        mapDiv.style.cssText = 'width:100%;max-width:520px;height:300px;border:1px solid var(--border);border-radius:12px;margin:8px 0';
+        $('log').append(mapDiv);
+        setTimeout(()=>{
+          const map = L.map(mapId).setView([lat,lon],14);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
+          L.marker([lat,lon]).addTo(map).bindPopup('<strong>📍 Vous êtes ici</strong>');
+          const bounds = [[lat,lon]];
+          pois.forEach(p=>{
+            L.marker([p.lat,p.lon]).addTo(map).bindPopup(`<strong>${p.name}</strong><br>${p.cuisine||''}<br>${p.addr||''}`);
+            bounds.push([p.lat,p.lon]);
+          });
+          map.fitBounds(bounds,{padding:[20,20]});
+        },100);
+        // List
+        const listDiv = document.createElement('div');
+        listDiv.className = 'card';
+        let html = `<strong>${pois.length} restaurant(s) près de vous :</strong><br>`;
+        pois.forEach((p,i)=>{ html += `<br>${i+1}. <strong>${p.name}</strong>${p.addr?'<br>&nbsp;&nbsp;'+p.addr:''}`; });
+        listDiv.innerHTML = html;
+        $('log').append(listDiv);
+        $('log').scrollTop = 1e9;
+        return pois.length+' restaurant(s) près de vous';
+      }
+    }catch(e){ console.error('Near me error:',e); }
+    return 'Aucun restaurant trouvé près de vous';
+  }
+  
   // Dashboard split view
   if(v.app==='dashboard'){
     await showDashboard(v.weatherCity, v.routeOrigin, v.routeDest);
@@ -975,6 +1022,14 @@ function detectAction(q){
     if(m && m[1]) city = m[1].trim();
     return {app:'weather7', texte:city||userLocation.name};
   }
+  // Near me / près de moi - use GPS
+  if(/près de moi|pres de moi|near me|autour de moi/.test(lower)){
+    if(userGPS){
+      return {app:'maps_near_me', texte:'Votre position', lat:userGPS.lat, lon:userGPS.lon};
+    }
+    initGeolocation();
+    return {app:'google', texte:'Activez la géolocalisation pour trouver des lieux près de vous.'};
+  }
   
   // Météo
   if(/météo|meteo|temps|weather|température|temperature/.test(lower)){
@@ -1146,7 +1201,7 @@ async function ask(q){
   const action = detectAction(q);
   const isAction = action.app !== 'google' ||
     CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
-    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder|photo|image|prévision|7 jours|week-end|dashboard|split|écran/.test(q.toLowerCase());
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder|photo|image|prévision|7 jours|week-end|dashboard|split|écran|près de moi|near me|autour de moi/.test(q.toLowerCase());
 
   if(isAction){
     out.textContent = 'J\'exécute...';
@@ -1752,6 +1807,141 @@ window.showContacts = function(){
   $('log').append(card);
   $('log').scrollTop = 1e9;
 };
+
+// ===== Géolocalisation GPS =====
+let userGPS = null;
+function initGeolocation(){
+  if(!navigator.geolocation){
+    setStatus('Géolocalisation non supportée');
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos)=>{
+      userGPS = {lat:pos.coords.latitude, lon:pos.coords.longitude};
+      localStorage.setItem('jarvis_gps', JSON.stringify(userGPS));
+      setStatus('📍 Position récupérée !');
+      setTimeout(()=>setStatus(''),3000);
+    },
+    (err)=>{
+      console.error('Geolocation error:',err);
+      setStatus('Permission géolocalisation refusée');
+      setTimeout(()=>setStatus(''),3000);
+    },
+    {enableHighAccuracy:true, timeout:10000}
+  );
+}
+// Load saved GPS on start
+try{
+  const saved = localStorage.getItem('jarvis_gps');
+  if(saved) userGPS = JSON.parse(saved);
+}catch(e){}
+
+// Use GPS for "près de moi" / "near me"
+function getNearMeLocation(){
+  if(userGPS) return {lat:userGPS.lat, lon:userGPS.lon, name:'Votre position'};
+  return userLocation; // fallback to default city
+}
+
+// ===== Alertes proactives (weather alerts) =====
+let weatherAlertEnabled = localStorage.getItem('jarvis_weather_alert')==='on';
+function checkWeatherAlert(){
+  if(!weatherAlertEnabled || !userGPS) return;
+  // Check weather for next 24h for rain
+  fetch(`https://api.open-meteo.com/v1/forecast?latitude=${userGPS.lat}&longitude=${userGPS.lon}&hourly=precipitation_probability&forecast_days=1&timezone=auto`)
+    .then(r=>r.json())
+    .then(d=>{
+      if(!d.hourly) return;
+      const probs = d.hourly.precipitation_probability;
+      const maxProb = Math.max(...probs);
+      if(maxProb > 70 && 'Notification' in window && Notification.permission==='granted'){
+        new Notification('🌧️ Alerte météo Jarvis', {
+          body:`Risque de pluie à ${maxProb}% dans les prochaines heures autour de vous.`,
+          icon:'https://via.placeholder.com/192'
+        });
+      }
+    })
+    .catch(()=>{});
+}
+// Check weather alert every hour
+setInterval(checkWeatherAlert, 3600000);
+
+// ===== Briefing du matin =====
+let lastBriefingDate = localStorage.getItem('jarvis_last_briefing')||'';
+function checkMorningBriefing(){
+  const now = new Date();
+  const today = now.toDateString();
+  const hour = now.getHours();
+  // Only once per day, between 7h-9h
+  if(lastBriefingDate === today) return;
+  if(hour < 7 || hour > 9) return;
+  
+  lastBriefingDate = today;
+  localStorage.setItem('jarvis_last_briefing', today);
+  
+  // Show morning briefing
+  show('🌅 Bonjour ! Voici votre briefing du matin :','u');
+  
+  // Weather
+  getWeather(userLocation.name).then(w=>{
+    if(w){
+      show(`${weatherEmoji(w.code)} Météo à ${w.city} : ${w.temp}°C, vent ${w.wind} km/h`);
+    }
+  });
+  
+  // Top news
+  getNews().then(news=>{
+    if(news && news.length>0){
+      show(`📰 ${news.length} actualités : ${news[0].title}`);
+    }
+  });
+  
+  speak('Bonjour ! Voici votre briefing du matin.');
+}
+// Check on load and every 30 min
+setTimeout(checkMorningBriefing, 5000);
+setInterval(checkMorningBriefing, 1800000);
+
+// ===== Mode hors-ligne (enhanced service worker caching) =====
+// Cache API responses for offline use
+const offlineCache = {
+  async cacheWeather(city){
+    try{
+      const w = await getWeather(city);
+      if(w){
+        const key = 'weather_'+city.toLowerCase();
+        localStorage.setItem(key, JSON.stringify({...w, cachedAt:Date.now()}));
+      }
+    }catch(e){}
+  },
+  async cacheNews(){
+    try{
+      const news = await getNews();
+      if(news){
+        localStorage.setItem('news_cache', JSON.stringify({...news, cachedAt:Date.now()}));
+      }
+    }catch(e){}
+  },
+  getCachedWeather(city){
+    const key = 'weather_'+city.toLowerCase();
+    try{
+      const data = JSON.parse(localStorage.getItem(key)||'null');
+      if(data && (Date.now()-data.cachedAt) < 3600000) return data; // 1h cache
+    }catch(e){}
+    return null;
+  },
+  getCachedNews(){
+    try{
+      const data = JSON.parse(localStorage.getItem('news_cache')||'null');
+      if(data && (Date.now()-data.cachedAt) < 3600000) return data;
+    }catch(e){}
+    return null;
+  }
+};
+// Pre-cache on load
+setTimeout(()=>{
+  offlineCache.cacheWeather(userLocation.name);
+  offlineCache.cacheNews();
+}, 10000);
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
