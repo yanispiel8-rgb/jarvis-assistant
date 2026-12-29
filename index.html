@@ -2,7 +2,6 @@
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jarvis, prototype</title>
-<meta name="claude:search" content="Prototype d’assistant vocal en français de type Jarvis. On parle ou on écrit, Claude répond, et une orbe de particules animée réagit.">
 <style>
 :root{color-scheme:dark;--bg:#040a14;--fg:#e8f4ff;--dim:#8aa6bf;--acc:#6fd3ff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
@@ -13,16 +12,23 @@ canvas{width:min(100%,340px);aspect-ratio:1;flex:0 1 auto;min-height:0}
 form{display:flex;gap:8px;width:100%;max-width:520px}
 input,button{font:inherit;border-radius:99px;border:1px solid #24415c;background:#0b1a2b;color:var(--fg);padding:11px 16px}
 input{flex:1;min-width:0}#mic{background:var(--acc);color:var(--bg);font-weight:600;padding:14px 34px}
+#apiKeyForm{display:flex;gap:8px;width:100%;max-width:520px;margin-bottom:10px}
+#apiKeyForm input{flex:1}
 [hidden]{display:none!important}
 </style></head><body>
 <canvas id="c" width="600" height="600" aria-hidden="true"></canvas>
 <div id="log" aria-live="polite">Bonjour, je suis Jarvis.</div>
 <div id="st"></div>
+<div id="apiKeyForm">
+  <input id="apiKey" type="password" placeholder="Votre clé API Groq (gsk_...)" autocomplete="off">
+  <button id="saveKey">Sauvegarder</button>
+</div>
 <button id="mic" hidden>Parler</button>
 <form id="f"><input id="q" placeholder="Ou écris ici…" autocomplete="off"><button>Envoyer</button></form>
 <script>
 const $=id=>document.getElementById(id),x=$('c').getContext('2d');
-let mode='idle',energy=0,sample=null,dict=null,listening=false,busy=false,heard='',hist=[];
+let mode='idle',energy=0,listening=false,busy=false,heard='',hist=[];
+let apiKey=localStorage.getItem('groq_api_key')||'';
 const P=Array.from({length:700},(_,i)=>({a:Math.acos(1-2*(i+.5)/700),b:i*2.39996}));
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
 function draw(t){
@@ -56,39 +62,118 @@ const apps={
  mail:['Mail',v=>'mailto:?subject='+e(v.titre||'')+'&body='+e(v.texte)],
  agenda:['Agenda',v=>'https://calendar.google.com/calendar/render?action=TEMPLATE&text='+e(v.titre||v.texte)+(v.debut&&v.fin?'&dates='+e(v.debut+'/'+v.fin):'')]
 };
-const tools=[{name:'preparer_action',description:'Affiche un bouton qui ouvre une application avec le contenu prérempli. La personne doit toucher le bouton puis valider elle-même. texte = recherche ou message. Apps disponibles : google (recherche web), youtube, maps, spotify, whatsapp, mail, agenda. Pour agenda : titre, debut et fin au format AAAAMMJJTHHMMSS.',
- inputSchema:{type:'object',properties:{app:{type:'string',enum:Object.keys(apps)},texte:{type:'string'},titre:{type:'string'},debut:{type:'string'},fin:{type:'string'}},required:['app','texte']},
- execute:v=>{
+const tools=[{type:'function',function:{name:'preparer_action',description:'Affiche un bouton qui ouvre une application avec le contenu prérempli. La personne doit toucher le bouton puis valider elle-même. texte = recherche ou message. Apps disponibles : google (recherche web), youtube, maps, spotify, whatsapp, mail, agenda. Pour agenda : titre, debut et fin au format AAAAMMJJTHHMMSS.',
+ parameters:{type:'object',properties:{app:{type:'string',enum:Object.keys(apps)},texte:{type:'string'},titre:{type:'string'},debut:{type:'string'},fin:{type:'string'}},required:['app','texte']}}}];
+function executeTool(v){
   if(!Object.hasOwn(apps,v.app))throw new Error('application inconnue');
   const a=document.createElement('a');a.href=apps[v.app][1](v);a.target='_blank';a.rel='noopener';a.textContent='Ouvrir '+apps[v.app][0];
   a.style.cssText='display:inline-block;margin:8px;padding:10px 18px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff';
   $('log').append(a);$('log').scrollTop=1e9;return 'Bouton affiché, rien n’est encore envoyé ni enregistré.';
- }}];
+}
+async function askGroq(messages){
+  const response=await fetch('https://api.groq.com/openai/v1/chat/completions',{
+    method:'POST',
+    headers:{
+      'Content-Type':'application/json',
+      'Authorization':'Bearer '+apiKey
+    },
+    body:JSON.stringify({
+      model:'llama-3.3-70b-versatile',
+      messages:messages,
+      tools:tools,
+      tool_choice:'auto',
+      temperature:0.7,
+      max_tokens:500
+    })
+  });
+  if(!response.ok){
+    const err=await response.json();
+    throw new Error(err.error?.message||'Erreur API Groq');
+  }
+  const data=await response.json();
+  return data.choices[0].message;
+}
 async function ask(q){
  q=q.trim();if(!q||busy)return;
- if(!sample){$('st').textContent='Claude n’est pas disponible dans cette vue.';return}
+ if(!apiKey){$('st').textContent='Entrez votre clé API Groq ci-dessus.';return}
  busy=true;mode='think';$('log').textContent='';show(q,'u');const out=show('…');
  const msgs=[...hist.slice(-10),{role:'user',content:q}];
- const intro={role:'user',content:`Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. Pour agir dans une appli, utilise l’outil preparer_action puis dis de toucher le bouton. Pour une recherche web, utilise app='google'. Tu ne peux ni lire les applis ni valider à la place de la personne : ne prétends jamais avoir fait une action. Date et heure : ${new Date().toLocaleString('fr-FR')}.`};
+ const intro={role:'system',content:`Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. Pour agir dans une appli, utilise l'outil preparer_action puis dis de toucher le bouton. Pour une recherche web, utilise app='google'. Tu ne peux ni lire les applis ni valider à la place de la personne : ne prétends jamais avoir fait une action. Date et heure : ${new Date().toLocaleString('fr-FR')}.`};
  try{
-  const r=await sample([intro,{role:'assistant',content:'Compris.'},...msgs],{cache:false,tools,onText:({text})=>out.textContent=text});
-  out.textContent=r.text;hist=[...msgs,{role:'assistant',content:r.text}];$('st').textContent='';speak(r.text);
- }catch(e){mode='idle';out.textContent='';$('st').textContent=e.code==='rate_limited'?'Limite atteinte, réessaie plus tard.':'La réponse a échoué, réessaie.'}
+  let responseMsg=await askGroq([intro,...msgs]);
+  // Handle tool calls
+  if(responseMsg.tool_calls && responseMsg.tool_calls.length>0){
+    for(const toolCall of responseMsg.tool_calls){
+      const args=JSON.parse(toolCall.function.arguments);
+      const result=executeTool(args);
+      msgs.push(responseMsg);
+      msgs.push({role:'tool',tool_call_id:toolCall.id,content:result});
+    }
+    responseMsg=await askGroq([intro,...msgs]);
+  }
+  out.textContent=responseMsg.content;
+  hist=[...msgs,{role:'assistant',content:responseMsg.content}];
+  $('st').textContent='';speak(responseMsg.content);
+ }catch(err){
+  mode='idle';out.textContent='';
+  $('st').textContent=err.message.includes('rate_limit')?'Limite atteinte, réessaie plus tard.':'La réponse a échoué, réessaie.';
+  console.error(err);
+ }
  busy=false;
 }
 $('f').onsubmit=e=>{e.preventDefault();const q=$('q').value;if(!busy){$('q').value='';ask(q)}};
+
+// Web Speech API for dictation
+const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+let recognition=null;
+if(SpeechRecognition){
+  recognition=new SpeechRecognition();
+  recognition.continuous=true;
+  recognition.interimResults=true;
+  recognition.lang='fr-FR';
+  recognition.onresult=(event)=>{
+    let interim='',final='';
+    for(let i=event.resultIndex;i<event.results.length;i++){
+      const transcript=event.results[i][0].transcript;
+      if(event.results[i].isFinal)final+=transcript;
+      else interim+=transcript;
+    }
+    if(interim)$('st').textContent=interim;
+    if(final){heard+=' '+final;$('st').textContent=heard;}
+  };
+  recognition.onend=()=>{
+    listening=false;$('mic').textContent='Parler';
+    if(mode==='listen')mode='idle';
+    if(heard.trim()){ask(heard);heard='';}
+  };
+  recognition.onerror=(event)=>{
+    $('st').textContent='Erreur micro: '+event.error;
+    listening=false;$('mic').textContent='Parler';
+  };
+  $('mic').hidden=false;
+}
+
 $('mic').onclick=()=>{
- if(listening){dict.stop().then(()=>{ask(heard);heard=''});return}
- window.speechSynthesis&&speechSynthesis.cancel();heard='';
- dict.start().catch(()=>{$('st').textContent='Micro indisponible ici. Écris ta question.'});
+ if(!recognition){$('st').textContent='Micro non supporté. Écris ta question.';return}
+ if(listening){
+   recognition.stop();
+ }else{
+   window.speechSynthesis&&speechSynthesis.cancel();
+   heard='';listening=true;$('mic').textContent='Terminé';mode='listen';
+   recognition.start();
+ }
 };
-(async()=>{
- if(!window.claude){$('st').textContent='Ouvre la page publiée pour parler à Claude.';return}
- sample=await claude.use('sample');dict=await claude.use('dictation');
- if(!dict){$('st').textContent='Pour le micro, ouvre cette page dans Chrome.';return}
- $('mic').hidden=false;
- dict.onPartial(({text})=>$('st').textContent=text);
- dict.onFinal(({text})=>{heard+=' '+text;$('st').textContent=heard});
- dict.onState(({state})=>{listening=state==='listening';$('mic').textContent=listening?'Terminé':'Parler';if(listening)mode='listen';else if(mode==='listen')mode='idle'});
-})();
+
+// API Key management
+$('saveKey').onclick=()=>{
+  const key=$('apiKey').value.trim();
+  if(key.startsWith('gsk_')){
+    apiKey=key;localStorage.setItem('groq_api_key',key);
+    $('apiKeyForm').hidden=true;$('st').textContent='Clé API sauvegardée !';
+    setTimeout(()=>$('st').textContent='',3000);
+  }else{
+    $('st').textContent='Clé invalide (doit commencer par gsk_)';
+  }
+};
+if(apiKey){$('apiKeyForm').hidden=true;}
 </script></body></html>
