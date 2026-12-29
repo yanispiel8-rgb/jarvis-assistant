@@ -620,7 +620,7 @@ async function executeTool(v){
     }
   }
   
-  // Route/itinéraire with OSRM
+  // Route/itinéraire with OSRM - multiple transport modes
   if(v.app==='route'){
     try{
       const [orig, dest] = await Promise.all([
@@ -631,15 +631,38 @@ async function executeTool(v){
       const from = orig || dest;
       
       let routeGeo = null, distance = '', duration = '';
+      let transportOptions = [];
       if(orig && (orig.lat!==dest.lat || orig.lon!==dest.lon)){
         try{
-          const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
-          const osrmResponse = await fetch(osrmUrl);
+          // Fetch routes for all transport modes in parallel
+          const modes = [
+            {profile:'driving', icon:'🚗', label:'Voiture'},
+            {profile:'bike', icon:'🚲', label:'Vélo'},
+            {profile:'foot', icon:'🚶', label:'Marche'}
+          ];
+          const modeResults = await Promise.all(modes.map(async mode=>{
+            try{
+              const url = `https://router.project-osrm.org/route/v1/${mode.profile}/${from.lon},${from.lat};${dest.lon},${dest.lat}?overview=false`;
+              const r = await fetch(url);
+              const d = await r.json();
+              if(d.routes && d.routes.length>0){
+                const km = (d.routes[0].distance/1000).toFixed(0);
+                const min = Math.round(d.routes[0].duration/60);
+                return {...mode, km, minutes:min, duration:formatDuration(min)};
+              }
+            }catch(e){}
+            return null;
+          }));
+          transportOptions = modeResults.filter(Boolean);
+          
+          // Use driving route for the map polyline
+          const drivingUrl = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
+          const osrmResponse = await fetch(drivingUrl);
           const osrmData = await osrmResponse.json();
           if(osrmData.routes && osrmData.routes.length>0){
             routeGeo = osrmData.routes[0].geometry;
             distance = (osrmData.routes[0].distance/1000).toFixed(1)+' km';
-            duration = Math.round(osrmData.routes[0].duration/60)+' min';
+            duration = formatDuration(Math.round(osrmData.routes[0].duration/60));
           }
         }catch(e){ console.error('OSRM error:',e); }
       }
@@ -676,7 +699,15 @@ async function executeTool(v){
       
       const infoDiv = document.createElement('div');
       infoDiv.className = 'card';
-      infoDiv.innerHTML = `<strong>${v.origin||'Départ'} → ${v.destination}</strong><br><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(v.origin||from.name)}&destination=${encodeURIComponent(v.destination)}" target="_blank" rel="noopener" style="color:var(--acc)">📱 Ouvrir dans Google Maps pour le guidage</a>`;
+      let infoHtml = `<strong>${v.origin||'Départ'} → ${v.destination}</strong>`;
+      if(transportOptions.length>0){
+        infoHtml += '<br><br><strong>Modes de transport :</strong><br>';
+        transportOptions.forEach(t=>{
+          infoHtml += `${t.icon} ${t.label}: ${t.km} km · ${t.duration}<br>`;
+        });
+      }
+      infoHtml += `<br><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(v.origin||from.name)}&destination=${encodeURIComponent(v.destination)}" target="_blank" rel="noopener" style="color:var(--acc)">📱 Ouvrir dans Google Maps pour le guidage</a>`;
+      infoDiv.innerHTML = infoHtml;
       $('log').append(infoDiv);
       $('log').scrollTop = 1e9;
       return 'Itinéraire affiché'+(distance?' ('+distance+', '+duration+')':'');
@@ -1381,7 +1412,7 @@ function updateWakeButton(){
   if(btn) btn.textContent = wakeWordActive ? '👂 Wake ON' : '👂 Wake OFF';
 }
 
-// ===== Géocodage avec fallback pour grandes villes =====
+// ===== Géocodage: Nominatim first, KNOWN_CITIES as fallback =====
 const KNOWN_CITIES = {
   'paris': {lat:48.8566, lon:2.3522, name:'Paris'},
   'namur': {lat:50.4674, lon:4.8719, name:'Namur'},
@@ -1408,17 +1439,18 @@ const KNOWN_CITIES = {
 };
 
 async function geocodeWithFallback(query){
-  // Try known cities first
-  const lower = query.toLowerCase().trim();
-  for(const [key, city] of Object.entries(KNOWN_CITIES)){
-    if(lower.includes(key)) return city;
-  }
-  // Fallback to Nominatim
+  // Try Nominatim first (works for any city in France/Europe)
   try{
     const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(query)+'&limit=1');
     const d = await r.json();
     if(d.length>0) return {lat:parseFloat(d[0].lat), lon:parseFloat(d[0].lon), name:d[0].display_name};
   }catch(e){ console.error('Nominatim error:',e); }
+  
+  // Fallback to known cities
+  const lower = query.toLowerCase().trim();
+  for(const [key, city] of Object.entries(KNOWN_CITIES)){
+    if(lower.includes(key)) return city;
+  }
   return null;
 }
 
@@ -1549,25 +1581,16 @@ function applyApiEconomy(){
 }
 applyApiEconomy();
 
-// ===== Contacts (extracts names from recent messages) =====
+// ===== Contacts (simple extraction from recent messages) =====
 function getRecentContacts(){
   const recent = hist.filter(m=>m.role==='user');
   const contacts = [];
   recent.forEach(m=>{
-    // Pattern: "à Enzo", "à mom", "envoyer à Jean", etc.
-    const patterns = [
-      /(?:à|à|envoyer\s+\w+\s+à|message\s+\w+\s+à)\s+(\w+)/i,
-      /(?:envoie|envoyer|texter)\s+(?:un\s+message\s+)?(?:à|à)\s+(\w+)/i
-    ];
-    for(const p of patterns){
-      const match = m.content.match(p);
-      if(match && match[1]){
-        const name = match[1].trim();
-        if(name.length>1 && !/^(mon|ma|mon|le|la|les|un|une|des)$/i.test(name)){
-          contacts.push(name);
-        }
-        break;
-      }
+    // Simple pattern: "à X" or "envoyer à X"
+    const match = m.content.match(/(?:à|envoyer\s+\w+\s+à)\s+(\w+)/i);
+    if(match && match[1]){
+      const name = match[1].trim();
+      if(name.length>1) contacts.push(name);
     }
   });
   return [...new Set(contacts)].slice(0,5);
@@ -1615,7 +1638,15 @@ document.addEventListener('touchend', (e)=>{
   }
 }, {passive:true});
 
-// ===== Dashboard split view (weather + route side by side) =====
+// ===== Format duration: minutes to "Xh Ymin" =====
+function formatDuration(minutes){
+  const h = Math.floor(minutes/60);
+  const m = minutes % 60;
+  if(h > 0) return `${h}h ${m}min`;
+  return `${m} min`;
+}
+
+// ===== Dashboard split view (weather + route side by side, loads in parallel) =====
 async function showDashboard(weatherCity = 'Paris', routeOrigin = 'Paris', routeDest = 'Namur'){
   const container = document.createElement('div');
   container.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;max-width:520px;margin:8px 0';
@@ -1637,34 +1668,39 @@ async function showDashboard(weatherCity = 'Paris', routeOrigin = 'Paris', route
   $('log').append(container);
   $('log').scrollTop = 1e9;
   
-  // Load weather
-  const w = await getWeather(weatherCity);
-  if(w){
-    weatherCard.innerHTML = `<strong>${weatherEmoji(w.code)} ${w.city}</strong><br>🌡 ${w.temp}°C · 💨 ${w.wind} km/h`;
+  // Load BOTH in parallel
+  const [weatherResult, routeResult] = await Promise.all([
+    getWeather(weatherCity).catch(()=>null),
+    (async ()=>{
+      try{
+        const orig = await geocodeWithFallback(routeOrigin);
+        const dest = await geocodeWithFallback(routeDest);
+        if(!orig || !dest) return {error:'Ville introuvable'};
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${orig.lon},${orig.lat};${dest.lon},${dest.lat}?overview=false`;
+        const osrmR = await fetch(osrmUrl);
+        const osrmD = await osrmR.json();
+        if(osrmD.routes && osrmD.routes.length>0){
+          const km = (osrmD.routes[0].distance/1000).toFixed(0);
+          const min = Math.round(osrmD.routes[0].duration/60);
+          return {km, duration:formatDuration(min)};
+        }
+        return {error:'Pas de route'};
+      }catch(e){ return {error:'Erreur'}; }
+    })()
+  ]);
+  
+  // Update weather card
+  if(weatherResult){
+    weatherCard.innerHTML = `<strong>${weatherEmoji(weatherResult.code)} ${weatherResult.city}</strong><br>🌡 ${weatherResult.temp}°C · 💨 ${weatherResult.wind} km/h`;
   }else{
     weatherCard.innerHTML = `<strong>🌤 Météo ${weatherCity}</strong><br>Indisponible`;
   }
   
-  // Load route
-  try{
-    const orig = await geocodeWithFallback(routeOrigin);
-    const dest = await geocodeWithFallback(routeDest);
-    if(orig && dest){
-      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${orig.lon},${orig.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
-      const osrmR = await fetch(osrmUrl);
-      const osrmD = await osrmR.json();
-      if(osrmD.routes && osrmD.routes.length>0){
-        const km = (osrmD.routes[0].distance/1000).toFixed(0);
-        const min = Math.round(osrmD.routes[0].duration/60);
-        routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>📍 ${km} km · ⏱ ${min} min`;
-      }else{
-        routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>Pas de route`;
-      }
-    }else{
-      routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>Ville introuvable`;
-    }
-  }catch(e){
-    routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>Erreur`;
+  // Update route card
+  if(routeResult.km){
+    routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>📍 ${routeResult.km} km · ⏱ ${routeResult.duration}`;
+  }else{
+    routeCard.innerHTML = `<strong>🗺 ${routeOrigin} → ${routeDest}</strong><br>${routeResult.error||'Indisponible'}`;
   }
 }
 
