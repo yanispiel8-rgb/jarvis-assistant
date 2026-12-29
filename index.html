@@ -932,21 +932,9 @@ async function ask(q){
         saveHist(); setStatus(''); busy=false; showBusy(false); return;
       }
       
-      await executeTool(action);
-      // Static confirmation message - no LLM call needed (saves API quota)
-      const confirmations = {
-        'route': 'Itinéraire affiché sur la carte.',
-        'maps': 'Carte des lieux affichée.',
-        'weather': 'Météo affichée.',
-        'news': 'Actualités affichées.',
-        'music_both': 'Boutons Spotify et YouTube affichés.',
-        'spotify': 'Spotify ouvert.',
-        'youtube': 'YouTube ouvert.',
-        'whatsapp': 'WhatsApp ouvert.',
-        'mail': 'Email ouvert.',
-        'agenda': 'Agenda ouvert.'
-      };
-      const confirmText = confirmations[action.app] || 'Action exécutée.';
+      const toolResult = await executeTool(action);
+      // Use the actual result from executeTool as confirmation
+      const confirmText = toolResult || 'Action exécutée.';
       out.textContent = confirmText;
       hist = [...hist, {role:'user', content:q}, {role:'assistant', content:confirmText}].slice(-CONFIG.maxHistory);
       saveHist(); setStatus(''); speak(confirmText);
