@@ -216,7 +216,7 @@ body.kids-mode canvas{filter:hue-rotate(30deg) brightness(1.2)}
     <button onclick="importFavorites()" style="text-align:left">📥 Import</button>
     <button onclick="startVoiceNote()" style="text-align:left">📝 Note vocale</button>
     <button onclick="showVoiceNotes()" style="text-align:left">📖 Mes notes</button>
-    <button onclick="startQuiz()" style="text-align:left">❓ Quiz familial</button>
+    <button onclick="showQuizLevels()" style="text-align:left">❓ Quiz (5 niveaux)</button>
     <button id="kidsBtn" onclick="kidsMode=!kidsMode;applyKidsMode()" style="text-align:left">🧒 Enfants</button>
   </div>
 </div>
@@ -2220,38 +2220,83 @@ function applyKidsMode(){
 }
 applyKidsMode();
 
-// ===== Quiz familial =====
-const QUIZ_QUESTIONS = [
-  {q:'Quelle est la capitale de la France ?', a:'Paris', options:['Paris','Lyon','Marseille']},
-  {q:'Combien font 7 fois 8 ?', a:'56', options:['54','56','64']},
-  {q:'Quelle est la plus grande planète du système solaire ?', a:'Jupiter', options:['Mars','Jupiter','Saturne']},
-  {q:'Combien de jours dans une semaine ?', a:'7', options:['5','7','10']},
-  {q:'Quelle est la couleur du ciel par temps clair ?', a:'Bleu', options:['Rouge','Bleu','Vert']}
-];
+// ===== Quiz familial avec 5 niveaux de difficulté =====
+const QUIZ_LEVELS = {
+  1: { // Facile
+    name: 'Facile',
+    questions: [
+      {q:'Quelle est la capitale de la France ?', a:'Paris', options:['Paris','Lyon','Marseille']},
+      {q:'Combien de jours dans une semaine ?', a:'7', options:['5','7','10']},
+      {q:'Quelle est la couleur du ciel par temps clair ?', a:'Bleu', options:['Rouge','Bleu','Vert']},
+      {q:'Combien font 2 plus 2 ?', a:'4', options:['3','4','5']}
+    ]
+  },
+  2: { // Moyen
+    name: 'Moyen',
+    questions: [
+      {q:'Quelle est la plus grande planète du système solaire ?', a:'Jupiter', options:['Mars','Jupiter','Saturne']},
+      {q:'Combien font 7 fois 8 ?', a:'56', options:['54','56','64']},
+      {q:'Dans quel pays se trouve la tour Eiffel ?', a:'France', options:['Italie','France','Espagne']},
+      {q:'Quel est le plus grand océan du monde ?', a:'Pacifique', options:['Atlantique','Pacifique','Indien']}
+    ]
+  },
+  3: { // Difficile
+    name: 'Difficile',
+    questions: [
+      {q:'Quelle est la capitale de l\'Australie ?', a:'Canberra', options:['Sydney','Canberra','Melbourne']},
+      {q:'Quel gaz les plantes absorbent-elles ?', a:'CO2', options:['O2','CO2','N2']},
+      {q:'Quelle est la plus longue rivière de France ?', a:'Loire', options:['Seine','Loire','Rhône']},
+      {q:'Qui a peint la Joconde ?', a:'Léonard de Vinci', options:['Van Gogh','Léonard de Vinci','Picasso']}
+    ]
+  },
+  4: { // Expert
+    name: 'Expert',
+    questions: [
+      {q:'Quel est le plus petit os du corps humain ?', a:'L\'étrier', options:['Le fémur','L\'étrier','Le crâne']},
+      {q:'Quelle est la formule chimique de l\'eau ?', a:'H2O', options:['CO2','H2O','O2']},
+      {q:'Quel pays a inventé le papier ?', a:'Chine', options:['Inde','Chine','Égypte']},
+      {q:'Quelle est la vitesse de la lumière ?', a:'300 000 km/s', options:['150 000 km/s','300 000 km/s','500 000 km/s']}
+    ]
+  },
+  5: { // Maître
+    name: 'Maître',
+    questions: [
+      {q:'Quel est le nombre premier entre 20 et 30 ?', a:'23', options:['21','23','27']},
+      {q:'Qui a découvert la pénicilline ?', a:'Alexander Fleming', options:['Pasteur','Fleming','Einstein']},
+      {q:'Quelle est la capitale du Canada ?', a:'Ottawa', options:['Toronto','Ottawa','Vancouver']},
+      {q:'Quel est le symbole chimique de l\'or ?', a:'Au', options:['Ag','Au','Fe']}
+    ]
+  }
+};
+
 let quizActive = false;
 let quizCurrent = 0;
 let quizScore = 0;
+let quizLevel = 1;
+let currentQuestions = [];
 
-function startQuiz(){
+function startQuiz(level = 1){
+  quizLevel = level;
+  currentQuestions = QUIZ_LEVELS[level].questions;
   quizActive = true;
   quizCurrent = 0;
   quizScore = 0;
+  show(`🎯 Niveau ${level} : ${QUIZ_LEVELS[level].name}`);
   askNextQuestion();
 }
 
 function askNextQuestion(){
-  if(quizCurrent >= QUIZ_QUESTIONS.length){
-    speak(`Quiz terminé ! Votre score : ${quizScore} sur ${QUIZ_QUESTIONS.length}.`);
-    show(`🏆 Quiz terminé ! Score : ${quizScore}/${QUIZ_QUESTIONS.length}`);
+  if(quizCurrent >= currentQuestions.length){
+    speak(`Quiz terminé ! Votre score : ${quizScore} sur ${currentQuestions.length}.`);
+    show(`🏆 Quiz terminé (niveau ${quizLevel}) ! Score : ${quizScore}/${currentQuestions.length}`);
     quizActive = false;
     return;
   }
-  const q = QUIZ_QUESTIONS[quizCurrent];
+  const q = currentQuestions[quizCurrent];
   
-  // Display question with answer buttons
   const card = document.createElement('div');
   card.className = 'card';
-  let html = `<strong>❓ Question ${quizCurrent+1}/${QUIZ_QUESTIONS.length} : ${q.q}</strong><br><br>`;
+  let html = `<strong>❓ Question ${quizCurrent+1}/${currentQuestions.length} : ${q.q}</strong><br><br>`;
   html += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
   q.options.forEach(opt=>{
     html += `<button class="chip" onclick="answerQuiz('${opt}')" style="font-size:16px;padding:10px 16px">${opt}</button>`;
@@ -2266,7 +2311,7 @@ function askNextQuestion(){
 
 window.answerQuiz = function(answer){
   if(!quizActive) return;
-  const q = QUIZ_QUESTIONS[quizCurrent];
+  const q = currentQuestions[quizCurrent];
   if(answer.toLowerCase() === q.a.toLowerCase()){
     quizScore++;
     show('✅ Bonne réponse !');
@@ -2277,6 +2322,19 @@ window.answerQuiz = function(answer){
   }
   quizCurrent++;
   setTimeout(askNextQuestion, 2000);
+};
+
+// Quiz level selector
+window.showQuizLevels = function(){
+  const card = document.createElement('div');
+  card.className = 'card';
+  let html = '<strong>🎯 Choisissez votre niveau :</strong><br><br>';
+  for(let i=1; i<=5; i++){
+    html += `<button class="chip" onclick="startQuiz(${i});$('log').lastChild.remove();" style="margin:4px">Niveau ${i} : ${QUIZ_LEVELS[i].name}</button>`;
+  }
+  card.innerHTML = html;
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
 };
 
 // ===== Notes vocales =====
