@@ -329,8 +329,6 @@ const P = Array.from({length:1200},(_,i)=>({
   size: 2 + Math.random()*3, // varied particle sizes
   hue: 190 + Math.random()*60 // cyan to purple hue range
 }));
-const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
 function draw(t){
   t = still?0:t/1000;
   const goal = {idle:.05,listen:.5,think:.25,speak:.8}[mode];
