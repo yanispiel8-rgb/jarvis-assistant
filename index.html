@@ -493,6 +493,41 @@ if('Notification' in window && Notification.permission==='default'){
 
 // ===== Exécution des outils =====
 async function executeTool(v){
+  // Draft message for WhatsApp/Snapchat/SMS - LLM writes, user copies and sends
+  if(v.app==='draft_message'){
+    try{
+      // Use LLM to draft the message
+      const platformNames = {whatsapp:'WhatsApp', Snapchat:'Snapchat', sms:'SMS'};
+      const platformName = platformNames[v.platform] || v.platform;
+      const draftResponse = await askGroq([
+        {role:'system', content:`Tu es Jarvis. Rédige un message court et naturel en français pour ${platformName}. L'utilisateur veut envoyer : "${v.texte}". Réponds UNIQUEMENT avec le message, sans explication.`},
+        {role:'user', content:v.texte}
+      ]);
+      const draft = draftResponse.content;
+      
+      // App URLs
+      const appUrls = {
+        whatsapp: 'https://wa.me/?text=' + encodeURIComponent(draft),
+        snapchat: 'https://www.snapchat.com/',
+        sms: 'sms:?&body=' + encodeURIComponent(draft)
+      };
+      const appUrl = appUrls[v.platform] || appUrls.whatsapp;
+      
+      // Display drafted message with actions
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `<strong>📝 Message pour ${platformName} :</strong><br><br><em>${draft.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</em><br><br>` +
+        `<button class="share-btn" onclick="copyToClipboard('${draft.replace(/'/g,"\\'").replace(/"/g,'&quot;')}')">📋 Copier</button>` +
+        `<a href="${appUrl}" target="_blank" rel="noopener" class="action-btn" style="margin-left:8px">📱 Ouvrir ${platformName}</a>`;
+      $('log').append(card);
+      $('log').scrollTop = 1e9;
+      return `Message rédigé pour ${platformName}. Copiez et envoyez vous-même.`;
+    }catch(err){
+      console.error('Draft message error:',err);
+      return 'Erreur lors de la rédaction du message';
+    }
+  }
+  
   // Route/itinéraire with OSRM
   if(v.app==='route'){
     try{
@@ -746,6 +781,14 @@ window.toggleFavoriteFromLog = function(poi, btn){
   btn.textContent = added?'★':'☆';
 };
 window.sharePOIsFromLog = function(pois, query){ sharePOIs(pois, query); };
+window.copyToClipboard = function(text){
+  navigator.clipboard.writeText(text).then(()=>{
+    setStatus('Message copié ! Collez-le dans l\'app.');
+    setTimeout(()=>setStatus(''),3000);
+  }).catch(()=>{
+    setStatus('Erreur de copie');
+  });
+};
 
 // ===== Appel API Groq avec retry automatique =====
 async function askGroq(messages, retryCount = 0){
@@ -872,7 +915,12 @@ function detectAction(q){
   
   if(/youtube|vidéo|video|clip/.test(lower)) return {app:'youtube', texte:q};
   if(/spotify|playlist|album/.test(lower)) return {app:'spotify', texte:q};
-  if(/whatsapp|message|envoyer.*à|texter/.test(lower)) return {app:'whatsapp', texte:q};
+  if(/whatsapp|snapchat|snap|sms|message|envoyer.*à|texter/.test(lower)){
+    let platform = 'whatsapp';
+    if(/snapchat|snap/.test(lower)) platform = 'snapchat';
+    else if(/sms|message texte/.test(lower)) platform = 'sms';
+    return {app:'draft_message', platform, texte:q};
+  }
   if(/email|e-mail|mail|courriel/.test(lower)) return {app:'mail', texte:q};
   if(/agenda|rendez-vous|rdv|calendrier|évenement|evenement/.test(lower)) return {app:'agenda', texte:q, titre:q};
   
@@ -893,7 +941,7 @@ async function ask(q){
   const action = detectAction(q);
   const isAction = action.app !== 'google' ||
     CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
-    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder/.test(q.toLowerCase());
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder/.test(q.toLowerCase());
 
   if(isAction){
     out.textContent = 'J\'exécute...';
