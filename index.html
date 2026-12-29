@@ -189,12 +189,11 @@ body.driving #mic{padding:20px 50px;font-size:20px}
   <button id="drivingToggle" aria-label="Mode conduite">🚗 Conduite</button>
   <button onclick="cycleTheme()" aria-label="Changer la couleur">🎨 Thème</button>
   <button onclick="toggleVoiceTranslate()" aria-label="Traduction vocale">🌐 Trad</button>
-  <button onclick="toggleWakeWord()" aria-label="Hey Jarvis">👂 Wake</button>
   <button onclick="showStats()" aria-label="Statistiques">📊 Stats</button>
   <button onclick="exportFavorites()" aria-label="Exporter favoris">📤 Fav</button>
   <button onclick="importFavorites()" aria-label="Importer favoris">📥 Fav</button>
 </div>
-<button id="mic" hidden aria-label="Microphone, appuyez pour parler">Parler</button>
+<!-- Mic button removed - using "Hey Jarvis" wake word instead -->
 <form id="f"><input id="q" placeholder="Ou écris ici…" autocomplete="off"><button>Envoyer</button></form>
 
 <script>
@@ -1219,9 +1218,13 @@ function toggleWakeWord(){
       for(let i=event.resultIndex;i<event.results.length;i++){
         const text = event.results[i][0].transcript.toLowerCase();
         if(/jarvis|hey jarvis|ok jarvis/.test(text)){
-          setStatus('🎤 "Hey Jarvis" détecté !');
+          setStatus('🎤 "Hey Jarvis" détecté ! Écoute...');
           if(recognition && !listening){
-            heard=''; listening=true; $('mic').textContent='Terminé'; mode='listen';
+            // Stop wake word to avoid conflicts
+            wakeWordActive = false;
+            try{ wakeRecognition.stop(); }catch(e){}
+            heard=''; listening=true; mode='listen';
+            window.speechSynthesis && speechSynthesis.cancel();
             recognition.start();
           }
           setTimeout(()=>setStatus(''),3000);
@@ -1262,23 +1265,28 @@ if(SpeechRecognition){
     if(final){ heard+=' '+final; setStatus(heard); }
   };
   recognition.onend = ()=>{
-    listening=false; $('mic').textContent='Parler';
+    listening=false;
     if(mode==='listen') mode='idle';
     if(heard.trim()){ ask(heard); heard=''; }
+    // Resume wake word listening after command
+    if(wakeWordActive && wakeRecognition){
+      setTimeout(()=>{ try{wakeRecognition.start();}catch(e){} }, 1000);
+    }
   };
-  recognition.onerror = (event)=>{ setStatus('Erreur micro: '+event.error); listening=false; $('mic').textContent='Parler'; };
-  $('mic').hidden = false;
+  recognition.onerror = (event)=>{ 
+    setStatus('Erreur micro: '+event.error); 
+    listening=false;
+    if(wakeWordActive && wakeRecognition){
+      setTimeout(()=>{ try{wakeRecognition.start();}catch(e){} }, 2000);
+    }
+  };
 }
 
-$('mic').onclick = ()=>{
-  if(!recognition){ setStatus('Micro non supporté.'); return; }
-  if(listening){ recognition.stop(); }
-  else{
-    window.speechSynthesis && speechSynthesis.cancel();
-    heard=''; listening=true; $('mic').textContent='Terminé'; mode='listen';
-    recognition.start();
-  }
-};
+// ===== Wake word auto-start =====
+// Activate "Hey Jarvis" wake word automatically on load
+if(SpeechRecognition){
+  setTimeout(()=>{ toggleWakeWord(); }, 2000);
+}
 
 // API Key
 $('saveKey').onclick = ()=>{
