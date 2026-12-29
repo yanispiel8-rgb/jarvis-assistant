@@ -78,17 +78,16 @@ async function askGroq(messages){
       'Authorization':'Bearer '+apiKey
     },
     body:JSON.stringify({
-      model:'llama-3.3-70b-versatile',
+      model:'llama-3.1-8b-instant',
       messages:messages,
-      tools:tools,
-      tool_choice:'auto',
       temperature:0.7,
       max_tokens:500
     })
   });
   if(!response.ok){
     const err=await response.json();
-    throw new Error(err.error?.message||'Erreur API Groq');
+    console.error('Groq API error:',err);
+    throw new Error(err.error?.message||'Erreur API Groq: '+response.status);
   }
   const data=await response.json();
   return data.choices[0].message;
@@ -101,22 +100,12 @@ async function ask(q){
  const intro={role:'system',content:`Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. Pour agir dans une appli, utilise l'outil preparer_action puis dis de toucher le bouton. Pour une recherche web, utilise app='google'. Tu ne peux ni lire les applis ni valider à la place de la personne : ne prétends jamais avoir fait une action. Date et heure : ${new Date().toLocaleString('fr-FR')}.`};
  try{
   let responseMsg=await askGroq([intro,...msgs]);
-  // Handle tool calls
-  if(responseMsg.tool_calls && responseMsg.tool_calls.length>0){
-    for(const toolCall of responseMsg.tool_calls){
-      const args=JSON.parse(toolCall.function.arguments);
-      const result=executeTool(args);
-      msgs.push(responseMsg);
-      msgs.push({role:'tool',tool_call_id:toolCall.id,content:result});
-    }
-    responseMsg=await askGroq([intro,...msgs]);
-  }
   out.textContent=responseMsg.content;
   hist=[...msgs,{role:'assistant',content:responseMsg.content}];
   $('st').textContent='';speak(responseMsg.content);
  }catch(err){
   mode='idle';out.textContent='';
-  $('st').textContent=err.message.includes('rate_limit')?'Limite atteinte, réessaie plus tard.':'La réponse a échoué, réessaie.';
+  $('st').textContent='Erreur: '+err.message;
   console.error(err);
  }
  busy=false;
