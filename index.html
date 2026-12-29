@@ -1256,11 +1256,12 @@ function toggleWakeWord(){
     wakeRecognition = new SpeechRecognition();
     wakeRecognition.continuous = true;
     wakeRecognition.interimResults = false;
+    wakeRecognition.maxAlternatives = 3;
     wakeRecognition.lang = 'fr-FR';
     wakeRecognition.onresult = (event)=>{
       for(let i=event.resultIndex;i<event.results.length;i++){
         const text = event.results[i][0].transcript.toLowerCase();
-        if(/jarvis|hey jarvis|ok jarvis/.test(text)){
+        if(/\bjarvis\b/.test(text)){
           setStatus('🎤 "Hey Jarvis" détecté ! Écoute...');
           if(recognition && !listening){
             // Stop wake word to avoid conflicts
@@ -1310,12 +1311,25 @@ if(SpeechRecognition){
   recognition = new SpeechRecognition();
   recognition.continuous = true;
   recognition.interimResults = true;
+  recognition.maxAlternatives = 3; // Get multiple transcription options
   recognition.lang = currentLang==='fr'?'fr-FR':currentLang==='en'?'en-US':'es-ES';
   recognition.onresult = (event)=>{
     let interim='', final='';
     for(let i=event.resultIndex;i<event.results.length;i++){
-      const t = event.results[i][0].transcript;
-      if(event.results[i].isFinal) final+=t; else interim+=t;
+      // Use the best alternative (highest confidence)
+      const alternatives = event.results[i];
+      let bestTranscript = '';
+      let bestConfidence = 0;
+      for(let j=0;j<alternatives.length;j++){
+        const alt = alternatives[j];
+        const conf = alt.confidence || 0;
+        if(conf > bestConfidence){
+          bestConfidence = conf;
+          bestTranscript = alt.transcript;
+        }
+      }
+      if(!bestTranscript && alternatives[0]) bestTranscript = alternatives[0].transcript;
+      if(event.results[i].isFinal) final+=bestTranscript; else interim+=bestTranscript;
     }
     if(interim) setStatus(interim);
     if(final){ heard+=' '+final; setStatus(heard); }
@@ -1339,9 +1353,13 @@ if(SpeechRecognition){
 }
 
 // ===== Wake word auto-start =====
-// Activate "Hey Jarvis" wake word automatically on load
+// Activate "Jarvis" wake word automatically on load
 if(SpeechRecognition){
-  setTimeout(()=>{ toggleWakeWord(); updateWakeButton(); }, 2000);
+  setTimeout(()=>{
+    toggleWakeWord(); updateWakeButton();
+    setStatus('💡 Dites "Jarvis" puis votre question. Parlez clair, peu de bruit.');
+    setTimeout(()=>setStatus(''),5000);
+  }, 2000);
 }
 
 // API Key
