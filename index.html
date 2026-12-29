@@ -2330,7 +2330,7 @@ window.showQuizLevels = function(){
   card.className = 'card';
   let html = '<strong>🎯 Choisissez votre niveau :</strong><br><br>';
   for(let i=1; i<=5; i++){
-    html += `<button class="chip" onclick="startQuiz(${i});$('log').lastChild.remove();" style="margin:4px">Niveau ${i} : ${QUIZ_LEVELS[i].name}</button>`;
+    html += `<button class="chip" onclick="$('log').removeChild(this.closest('.card'));startQuiz(${i})" style="margin:4px">Niveau ${i} : ${QUIZ_LEVELS[i].name}</button>`;
   }
   card.innerHTML = html;
   $('log').append(card);
