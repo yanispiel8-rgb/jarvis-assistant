@@ -975,8 +975,16 @@ function detectAction(q){
   // Météo
   if(/météo|meteo|temps|weather|température|temperature/.test(lower)){
     let city = '';
-    const m = q.match(/(?:à|à|pour|de|de)\s+(.+)/i);
-    if(m && m[1]) city = m[1].trim();
+    // Pattern 1: "météo à Paris", "temps pour Lyon"
+    const m1 = q.match(/(?:à|à|pour|de)\s+(.+)/i);
+    if(m1 && m1[1]) city = m1[1].trim();
+    // Pattern 2: "météo Paris", "temps Lyon" (city right after keyword)
+    if(!city){
+      const m2 = q.match(/(?:météo|meteo|temps|weather|température)\s+(\w+)/i);
+      if(m2 && m2[1] && !/^(quel|quelle|comment|combien|est|sera|fera)$/i.test(m2[1])){
+        city = m2[1].trim();
+      }
+    }
     return {app:'weather', texte:city||userLocation.name};
   }
   
@@ -1494,11 +1502,30 @@ speak = function(t){
 
 // ===== Commandes en cascade =====
 function parseCascade(q){
-  // Split by cascade separators: puis, ensuite, après, et ensuite
+  const lower = q.toLowerCase();
+  
+  // Explicit separators
   const parts = q.split(/\s+(?:puis|ensuite|après|et ensuite|alors)\s+/i);
   if(parts.length > 1){
     return parts.map(p=>p.trim()).filter(p=>p.length>0);
   }
+  
+  // Implicit cascade: multiple action keywords in one sentence
+  // e.g., "météo paris et itinéraire paris-rennes"
+  const hasWeather = /météo|meteo|temps|weather/.test(lower);
+  const hasRoute = /itinéraire|itinerary|route|chemin|trajet/.test(lower);
+  const hasNews = /actualité|news|infos/.test(lower);
+  const hasMusic = /musique|music|spotify|youtube/.test(lower);
+  
+  const actionCount = [hasWeather, hasRoute, hasNews, hasMusic].filter(Boolean).length;
+  if(actionCount > 1 && /\bet\b/i.test(q)){
+    // Split on " et " when multiple actions are present
+    const implicitParts = q.split(/\s+et\s+/i);
+    if(implicitParts.length > 1){
+      return implicitParts.map(p=>p.trim()).filter(p=>p.length>0);
+    }
+  }
+  
   return null;
 }
 
