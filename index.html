@@ -8,6 +8,9 @@
 <meta name="theme-color" content="#040a14">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.160.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://unpkg.com/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
 <style>
 :root{
   color-scheme:dark;
@@ -241,6 +244,7 @@ body.immersion #exitImmersionBtn{display:flex;align-items:center;justify-content
     <button onclick="showEnrichedNotes()" style="text-align:left">📖 Notes enrichies</button>
     <button onclick="cycleAvatar()" style="text-align:left">✨ Avatar</button>
     <button onclick="toggleImmersion()" style="text-align:left">🔳 Immersion</button>
+    <button onclick="show3DGallery()" style="text-align:left">🧊 Galerie 3D</button>
   </div>
 </div>
 
@@ -2581,6 +2585,136 @@ if('serviceWorker' in navigator){
     }
   }).catch(()=>{});
 }
+
+// ===== 3D Gallery (Three.js) =====
+let threeScene = null, threeCamera = null, threeRenderer = null, threeControls = null;
+let threeAnimationId = null;
+
+function initThreeJS(containerId){
+  const container = document.getElementById(containerId);
+  if(!container || typeof THREE === 'undefined') return null;
+  
+  const width = container.clientWidth || 400;
+  const height = container.clientHeight || 300;
+  
+  threeScene = new THREE.Scene();
+  threeScene.background = new THREE.Color(0x040a14);
+  
+  threeCamera = new THREE.PerspectiveCamera(75, width/height, 0.1, 1000);
+  threeCamera.position.z = 5;
+  
+  threeRenderer = new THREE.WebGLRenderer({antialias:true});
+  threeRenderer.setSize(width, height);
+  container.appendChild(threeRenderer.domElement);
+  
+  threeControls = new THREE.OrbitControls(threeCamera, threeRenderer.domElement);
+  threeControls.enableDamping = true;
+  
+  // Lights
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+  threeScene.add(ambientLight);
+  const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+  dirLight.position.set(5, 5, 5);
+  threeScene.add(dirLight);
+  
+  // Grid helper
+  const grid = new THREE.GridHelper(10, 10, 0x6fd3ff, 0x24415c);
+  threeScene.add(grid);
+  
+  return {scene:threeScene, camera:threeCamera, renderer:threeRenderer, controls:threeControls};
+}
+
+function addPrimitive3D(type){
+  if(!threeScene) return;
+  let geometry, material, mesh;
+  const color = 0x6fd3ff;
+  
+  switch(type){
+    case 'cube':
+      geometry = new THREE.BoxGeometry(1,1,1);
+      material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
+      break;
+    case 'sphere':
+      geometry = new THREE.SphereGeometry(0.7, 32, 32);
+      material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
+      break;
+    case 'torus':
+      geometry = new THREE.TorusGeometry(0.7, 0.3, 16, 100);
+      material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
+      break;
+    case 'cone':
+      geometry = new THREE.ConeGeometry(0.7, 1.5, 32);
+      material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
+      break;
+    case 'torusKnot':
+      geometry = new THREE.TorusKnotGeometry(0.5, 0.15, 100, 16);
+      material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
+      break;
+    default:
+      geometry = new THREE.BoxGeometry(1,1,1);
+      material = new THREE.MeshPhongMaterial({color});
+  }
+  
+  mesh = new THREE.Mesh(geometry, material);
+  threeScene.add(mesh);
+  return mesh;
+}
+
+function clear3DScene(){
+  if(!threeScene) return;
+  const toRemove = [];
+  threeScene.traverse(obj=>{
+    if(obj.isMesh) toRemove.push(obj);
+  });
+  toRemove.forEach(obj=>threeScene.remove(obj));
+}
+
+function animate3D(){
+  if(!threeRenderer || !threeScene || !threeCamera) return;
+  threeAnimationId = requestAnimationFrame(animate3D);
+  if(threeControls) threeControls.update();
+  threeRenderer.render(threeScene, threeCamera);
+}
+
+window.show3DGallery = function(){
+  // Remove existing 3D container if any
+  const existing = document.getElementById('gallery3d');
+  if(existing) existing.remove();
+  if(threeAnimationId) cancelAnimationFrame(threeAnimationId);
+  
+  const container = document.createElement('div');
+  container.id = 'gallery3d';
+  container.style.cssText = 'width:100%;max-width:520px;height:350px;margin:8px 0;border:1px solid var(--border);border-radius:12px;overflow:hidden;position:relative';
+  
+  // Controls overlay
+  const controls = document.createElement('div');
+  controls.style.cssText = 'position:absolute;top:8px;left:8px;right:8px;display:flex;gap:4px;flex-wrap:wrap;z-index:10';
+  const shapes = ['cube','sphere','torus','cone','torusKnot'];
+  shapes.forEach(shape=>{
+    const btn = document.createElement('button');
+    btn.textContent = shape;
+    btn.style.cssText = 'background:var(--card);border:1px solid var(--border);color:var(--fg);border-radius:99px;padding:4px 10px;font-size:12px;cursor:pointer';
+    btn.onclick = ()=>{ clear3DScene(); addPrimitive3D(shape); };
+    controls.append(btn);
+  });
+  
+  const closeBtn = document.createElement('button');
+  closeBtn.textContent = '✕';
+  closeBtn.style.cssText = 'background:#ff6b6b;color:#fff;border:none;border-radius:50%;width:28px;height:28px;cursor:pointer;margin-left:auto';
+  closeBtn.onclick = ()=>{ container.remove(); if(threeAnimationId) cancelAnimationFrame(threeAnimationId); };
+  controls.append(closeBtn);
+  
+  container.append(controls);
+  $('log').append(container);
+  $('log').scrollTop = 1e9;
+  
+  // Initialize Three.js after DOM insertion
+  setTimeout(()=>{
+    initThreeJS('gallery3d');
+    addPrimitive3D('torusKnot'); // Default shape
+    animate3D();
+  }, 100);
+};
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
