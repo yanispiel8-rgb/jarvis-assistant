@@ -838,7 +838,7 @@ let apiQueue = Promise.resolve();
 let lastApiCall = 0;
 const MIN_INTERVAL = 7000; // 7 seconds between API calls
 
-async function askGroq(messages, retryCount = 0){
+async function askGroq(messages){
   // Queue requests to avoid rate limit
   const run = async ()=>{
     // Wait if last call was too recent
@@ -851,30 +851,34 @@ async function askGroq(messages, retryCount = 0){
     }
     lastApiCall = Date.now();
     
-    const maxRetries = 3;
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':'Bearer '+apiKey},
-      body:JSON.stringify({model:'openai/gpt-oss-120b',messages:messages,temperature:0.7,max_tokens:500})
-    });
-    if(!response.ok){
-      const err = await response.json();
-      const errMsg = err.error?.message||'Erreur API Groq: '+response.status;
-      if((errMsg.includes('Rate limit')||errMsg.includes('rate_limit')||errMsg.includes('Limit')) && retryCount < maxRetries){
-        const waitTime = Math.min(15000 * (retryCount+1), 45000);
-        setStatus(`Limite API. Nouvelle tentative dans ${waitTime/1000}s...`);
-        await new Promise(r=>setTimeout(r, waitTime));
-        return askGroq(messages, retryCount+1);
+    // Add global timeout to prevent infinite hanging
+    const controller = new AbortController();
+    const timeoutId = setTimeout(()=>controller.abort(), 30000);
+    
+    try{
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Authorization':'Bearer '+apiKey},
+        body:JSON.stringify({model:'openai/gpt-oss-120b',messages:messages,temperature:0.7,max_tokens:500}),
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      if(!response.ok){
+        const err = await response.json();
+        throw new Error(err.error?.message||'Erreur API Groq: '+response.status);
       }
-      throw new Error(errMsg);
+      const data = await response.json();
+      return data.choices[0].message;
+    }catch(e){
+      clearTimeout(timeoutId);
+      if(e.name==='AbortError') throw new Error('Timeout API (30s)');
+      throw e;
     }
-    const data = await response.json();
-    return data.choices[0].message;
   };
   
-  // Chain onto the queue
-  const result = apiQueue.then(run, run);
-  apiQueue = result.catch(()=>{});
+  // Chain onto the queue - always resolve to keep queue moving
+  const result = apiQueue.then(run).catch(e=>{ throw e; });
+  apiQueue = result.catch(()=>{}); // Keep queue alive even on error
   return result;
 }
 
@@ -1014,6 +1018,13 @@ async function ask(q){
   trackUsage('total');
 
   busy = true; mode = 'think'; showBusy(true);
+  // Safety net: force reset busy after 60s if stuck
+  const safetyTimeout = setTimeout(()=>{
+    if(busy){
+      busy = false; showBusy(false); mode = 'idle';
+      setStatus('Timeout - réessayez');
+    }
+  }, 60000);
   $('log').textContent = '';
   show(q,'u');
   const out = show('…');
