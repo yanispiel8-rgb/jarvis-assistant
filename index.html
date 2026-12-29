@@ -139,7 +139,7 @@ input{flex:1;min-width:0}
   <button class="chip" data-q="Quel temps fait-il ?">🌤️ Météo</button>
   <button class="chip" data-q="Trouve un restaurant près de moi">🍽️ Resto</button>
   <button class="chip" data-q="Mets de la musique">🎵 Musique</button>
-  <button class="chip" data-q="Itinéraire vers...">🗺️ Itinéraire</button>
+  <button class="chip" data-q="Itinéraire vers la tour Eiffel">🗺️ Itinéraire</button>
 </div>
 
 <button id="soundToggle" aria-label="Activer/désactiver le son">🔊 Son activé</button>
@@ -471,13 +471,30 @@ async function askGroq(messages){
 function detectAction(q){
   const lower = q.toLowerCase();
   
+  // Itinéraire / directions - special handling
+  if(/itinéraire|itinerary|chemin|route|comment aller|directions/.test(lower)){
+    let destination = '';
+    const destPatterns = [
+      /(?:vers|à|pour|depuis|de)\s+(.+)/i,
+      /itinéraire\s+(?:vers|à|pour)\s+(.+)/i
+    ];
+    for(const p of destPatterns){
+      const m = q.match(p);
+      if(m && m[1] && m[1].trim().length>2){ destination = m[1].trim(); break; }
+    }
+    if(!destination){
+      return {app:'google', texte:'Précisez votre destination. Ex: "Itinéraire vers la tour Eiffel"'};
+    }
+    return {app:'maps', texte:destination};
+  }
+  
   // Maps / restaurants / lieux
   if(CONFIG.locationKeywords.some(kw=>lower.includes(kw)) ||
-     /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|chemin|route|où est/.test(lower)){
+     /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|où est/.test(lower)){
     // Extract location
     let location = q;
     const patterns = [
-      /(?:à côté de|près de|pres de|near|around|dans|à|vers|pour|vers)\s+(.+)/i,
+      /(?:à côté de|près de|pres de|near|around|dans|à|vers|pour)\s+(.+)/i,
       /(.+?)(?:\s+restaurant|\s+resto|\s+bar|\s+hôtel|\s+hotel|\s+pizza|$)/i
     ];
     for(const p of patterns){
@@ -555,7 +572,11 @@ async function ask(q){
       speak(responseMsg.content);
     }catch(err){
       out.textContent='';
-      setStatus('Erreur: '+err.message);
+      if(err.message.includes('Rate limit') || err.message.includes('rate_limit') || err.message.includes('Limit')){
+        setStatus('Limite API atteinte. Attendez 10 secondes.');
+      }else{
+        setStatus('Erreur: '+err.message);
+      }
       console.error(err);
     }
     busy = false;
@@ -580,7 +601,11 @@ async function ask(q){
   }catch(err){
     mode='idle';
     out.textContent='';
-    setStatus('Erreur: '+err.message);
+    if(err.message.includes('Rate limit') || err.message.includes('rate_limit') || err.message.includes('Limit')){
+      setStatus('Limite API atteinte (10 req/min). Attendez 10 secondes.');
+    }else{
+      setStatus('Erreur: '+err.message);
+    }
     console.error(err);
   }
   busy = false;
