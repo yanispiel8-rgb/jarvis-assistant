@@ -2247,8 +2247,21 @@ function askNextQuestion(){
     return;
   }
   const q = QUIZ_QUESTIONS[quizCurrent];
-  show(`❓ Question ${quizCurrent+1} : ${q.q}`);
-  speak(q.q + ' Répondez ' + q.options.join(', ') + '.');
+  
+  // Display question with answer buttons
+  const card = document.createElement('div');
+  card.className = 'card';
+  let html = `<strong>❓ Question ${quizCurrent+1}/${QUIZ_QUESTIONS.length} : ${q.q}</strong><br><br>`;
+  html += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  q.options.forEach(opt=>{
+    html += `<button class="chip" onclick="answerQuiz('${opt}')" style="font-size:16px;padding:10px 16px">${opt}</button>`;
+  });
+  html += '</div>';
+  card.innerHTML = html;
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
+  
+  speak(q.q);
 }
 
 window.answerQuiz = function(answer){
