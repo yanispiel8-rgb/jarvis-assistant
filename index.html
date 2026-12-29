@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jarvis, prototype</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#040a14">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
@@ -36,7 +38,7 @@ canvas{width:min(100%,340px);aspect-ratio:1;flex:0 1 auto;min-height:0}
 .u{color:var(--acc)}
 #st{color:var(--dim);font-size:14px;text-align:center}
 form{display:flex;gap:8px;width:100%;max-width:520px}
-input,button{
+input,button,select{
   font:inherit;border-radius:99px;
   border:1px solid var(--border);
   background:var(--card);color:var(--fg);
@@ -47,6 +49,18 @@ input{flex:1;min-width:0}
 #apiKeyForm{display:flex;gap:8px;width:100%;max-width:520px;margin-bottom:10px}
 #apiKeyForm input{flex:1}
 [hidden]{display:none!important}
+
+/* Top bar widgets */
+#topbar{
+  display:flex;gap:8px;width:100%;max-width:520px;
+  justify-content:space-between;align-items:center;
+  font-size:13px;color:var(--dim);
+}
+#topbar .widget{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:99px;padding:6px 12px;
+  display:flex;align-items:center;gap:6px;
+}
 
 /* Theme toggle */
 #themeToggle{
@@ -64,6 +78,16 @@ input{flex:1;min-width:0}
   font-size:14px;
 }
 
+/* Driving mode */
+body.driving canvas{display:none}
+body.driving #log{font-size:22px;text-align:left;max-width:100%}
+body.driving #chips,body.driving #topbar,body.driving #apiKeyForm{display:none}
+body.driving #mic{padding:20px 50px;font-size:20px}
+#drivingToggle{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:99px;padding:8px 16px;cursor:pointer;font-size:14px;
+}
+
 /* Suggestion chips */
 #chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;max-width:520px}
 .chip{
@@ -74,9 +98,7 @@ input{flex:1;min-width:0}
 .chip:hover{border-color:var(--acc)}
 
 /* Busy indicator */
-#busyIndicator{
-  display:none;color:var(--acc);font-size:14px;text-align:center;
-}
+#busyIndicator{display:none;color:var(--acc);font-size:14px;text-align:center}
 #busyIndicator.active{display:block}
 .spinner{
   display:inline-block;width:14px;height:14px;
@@ -119,11 +141,27 @@ input{flex:1;min-width:0}
   border-radius:99px;padding:8px 16px;cursor:pointer;
   font-size:14px;margin:8px 4px;
 }
+
+/* Language selector */
+#langSelect{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:99px;padding:6px 12px;font-size:14px;cursor:pointer;
+}
 </style>
 </head>
 <body>
 
 <button id="themeToggle" aria-label="Changer le thème">🌓</button>
+
+<div id="topbar">
+  <div class="widget" id="clockWidget">🕐 --:--</div>
+  <div class="widget" id="weatherWidget">🌤 --°</div>
+  <select id="langSelect" aria-label="Langue">
+    <option value="fr">FR</option>
+    <option value="en">EN</option>
+    <option value="es">ES</option>
+  </select>
+</div>
 
 <canvas id="c" width="600" height="600" aria-hidden="true"></canvas>
 <div id="log" aria-live="polite">Bonjour, je suis Jarvis.</div>
@@ -139,10 +177,15 @@ input{flex:1;min-width:0}
   <button class="chip" data-q="Quel temps fait-il ?">🌤️ Météo</button>
   <button class="chip" data-q="Trouve un restaurant près de moi">🍽️ Resto</button>
   <button class="chip" data-q="Mets de la musique">🎵 Musique</button>
-  <button class="chip" data-q="Itinéraire vers la tour Eiffel">🗺️ Itinéraire</button>
+  <button class="chip" data-q="Paris vers Namur">🗺️ Itinéraire</button>
+  <button class="chip" data-q="Les actualités">📰 Infos</button>
+  <button class="chip" data-q="Combien font 15 fois 7">🧮 Calc</button>
 </div>
 
-<button id="soundToggle" aria-label="Activer/désactiver le son">🔊 Son activé</button>
+<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+  <button id="soundToggle" aria-label="Activer/désactiver le son">🔊 Son</button>
+  <button id="drivingToggle" aria-label="Mode conduite">🚗 Conduite</button>
+</div>
 <button id="mic" hidden aria-label="Microphone, appuyez pour parler">Parler</button>
 <form id="f"><input id="q" placeholder="Ou écris ici…" autocomplete="off"><button>Envoyer</button></form>
 
@@ -162,7 +205,8 @@ const CONFIG = {
   poiTypes: /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|italien|chinois|indien|kebab|sushi/i,
   cuisineTypes: /(pizza|italien|chinois|indien|kebab|sushi|mexicain|thaï|thaïlandais|libanais|grec|japonais|coréen|vietnamien)/i,
   maxHistory: 20,
-  speechTimeout: 30000
+  speechTimeout: 30000,
+  defaultCity: { lat: 48.8566, lon: 2.3522, name: 'Paris' }
 };
 
 // ===== État =====
@@ -174,6 +218,9 @@ let apiKey = localStorage.getItem('groq_api_key')||'';
 let soundEnabled = localStorage.getItem('jarvis_sound')!=='off';
 let theme = localStorage.getItem('jarvis_theme')||'dark';
 let favorites = JSON.parse(localStorage.getItem('jarvis_favs')||'[]');
+let drivingMode = localStorage.getItem('jarvis_driving')==='on';
+let currentLang = localStorage.getItem('jarvis_lang')||'fr';
+let userLocation = JSON.parse(localStorage.getItem('jarvis_location')||'null') || CONFIG.defaultCity;
 
 const P = Array.from({length:700},(_,i)=>({a:Math.acos(1-2*(i+.5)/700),b:i*2.39996}));
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -185,18 +232,54 @@ function applyTheme(t){
   localStorage.setItem('jarvis_theme',t);
 }
 applyTheme(theme);
-$('themeToggle').onclick = ()=>{
-  theme = theme==='dark'?'light':'dark';
-  applyTheme(theme);
-};
+$('themeToggle').onclick = ()=>{ theme = theme==='dark'?'light':'dark'; applyTheme(theme); };
 
 // ===== Son =====
 function applySound(){
-  $('soundToggle').textContent = soundEnabled?'🔊 Son activé':'🔇 Son coupé';
+  $('soundToggle').textContent = soundEnabled?'🔊 Son':'🔇 Muet';
   localStorage.setItem('jarvis_sound',soundEnabled?'on':'off');
 }
 applySound();
 $('soundToggle').onclick = ()=>{ soundEnabled=!soundEnabled; applySound(); };
+
+// ===== Mode conduite =====
+function applyDriving(){
+  document.body.className = drivingMode?'driving':'';
+  $('drivingToggle').textContent = drivingMode?'🚗 Conduite ON':'🚗 Conduite';
+  localStorage.setItem('jarvis_driving',drivingMode?'on':'off');
+}
+applyDriving();
+$('drivingToggle').onclick = ()=>{ drivingMode=!drivingMode; applyDriving(); };
+
+// ===== Langue =====
+$('langSelect').value = currentLang;
+$('langSelect').onchange = (e)=>{
+  currentLang = e.target.value;
+  localStorage.setItem('jarvis_lang',currentLang);
+  const langs = {fr:'français',en:'anglais',es:'espagnol'};
+  setStatus('Langue : '+langs[currentLang]);
+  setTimeout(()=>setStatus(''),2000);
+};
+
+// ===== Widgets top bar =====
+function updateClock(){
+  const now = new Date();
+  $('clockWidget').textContent = '🕐 '+now.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
+}
+updateClock();
+setInterval(updateClock, 30000);
+
+async function updateWeather(){
+  try{
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${userLocation.lat}&longitude=${userLocation.lon}&current=temperature_2m,weather_code&timezone=auto`);
+    const d = await r.json();
+    const temp = Math.round(d.current.temperature_2m);
+    const codes = {0:'☀️',1:'🌤',2:'⛅',3:'☁️',45:'🌫',48:'🌫',51:'🌦',53:'🌦',55:'🌧',61:'🌧',63:'🌧',65:'🌧',71:'❄',73:'❄',75:'❄',77:'❄',80:'🌧',81:'🌧',82:'⛈',95:'⛈',96:'⛈',99:'⛈'};
+    $('weatherWidget').textContent = (codes[d.current.weather_code]||'🌤')+' '+temp+'°';
+  }catch(e){ /* silent */ }
+}
+updateWeather();
+setInterval(updateWeather, 600000);
 
 // ===== Orbe de particules =====
 function draw(t){
@@ -224,9 +307,7 @@ function show(t,cls){
   $('log').scrollTop = 1e9;
   return d;
 }
-function showBusy(b){
-  $('busyIndicator').className = b?'active':'';
-}
+function showBusy(b){ $('busyIndicator').className = b?'active':''; }
 function setStatus(t){ $('st').textContent = t; }
 
 // ===== Synthèse vocale =====
@@ -238,29 +319,21 @@ function speak(t){
   s.cancel();
   clearTimeout(speakTimeout);
   const u = new SpeechSynthesisUtterance(t);
-  u.lang = 'fr-FR';
+  u.lang = currentLang==='fr'?'fr-FR':currentLang==='en'?'en-US':'es-ES';
   u.onstart = ()=>{ mode='speak'; };
   u.onend = u.onerror = ()=>{ mode='idle'; clearTimeout(speakTimeout); };
   mode='idle';
-  // Small delay after cancel for browser compatibility
   setTimeout(()=>{ s.speak(u); }, 100);
-  // Safety timeout
   speakTimeout = setTimeout(()=>{ mode='idle'; s.cancel(); }, CONFIG.speechTimeout);
 }
 
-// ===== Historique persistant =====
-function saveHist(){
-  localStorage.setItem('jarvis_hist', JSON.stringify(hist.slice(-CONFIG.maxHistory)));
-}
+// ===== Historique =====
+function saveHist(){ localStorage.setItem('jarvis_hist', JSON.stringify(hist.slice(-CONFIG.maxHistory))); }
 
 // ===== Favoris =====
 function toggleFavorite(poi){
   const idx = favorites.findIndex(f=>f.name===poi.name && Math.abs(f.lat-poi.lat)<0.0001);
-  if(idx>=0){
-    favorites.splice(idx,1);
-  }else{
-    favorites.push(poi);
-  }
+  if(idx>=0) favorites.splice(idx,1); else favorites.push(poi);
   localStorage.setItem('jarvis_favs', JSON.stringify(favorites));
   return idx<0;
 }
@@ -272,14 +345,130 @@ function isFavorite(poi){
 function sharePOIs(pois, query){
   const text = `J'ai trouvé ${pois.length} lieu(x) pour "${query}" via Jarvis:\n\n` +
     pois.slice(0,10).map((p,i)=>`${i+1}. ${p.name}${p.addr?' - '+p.addr:''}`).join('\n');
-  if(navigator.share){
-    navigator.share({title:'Résultats Jarvis', text}).catch(()=>{});
-  }else{
+  if(navigator.share){ navigator.share({title:'Résultats Jarvis', text}).catch(()=>{}); }
+  else{
     navigator.clipboard.writeText(text).then(()=>{
-      setStatus('Liste copiée dans le presse-papier !');
-      setTimeout(()=>setStatus(''),3000);
+      setStatus('Liste copiée !'); setTimeout(()=>setStatus(''),3000);
     }).catch(()=>{});
   }
+}
+
+// ===== Calculatrice =====
+function tryMath(q){
+  // Detect math expressions like "15 fois 7", "15 * 7", "15 plus 7"
+  const frToOp = q.toLowerCase()
+    .replace(/fois/g,'*').replace(/multiplié par/g,'*')
+    .replace(/plus/g,'+').replace(/moins/g,'-')
+    .replace(/divisé par/g,'/')
+    .replace(/au carré/g,'**2');
+  // Only proceed if it looks like math
+  if(!/[\d+\-*/()]/.test(frToOp)) return null;
+  if(!/\d+\s*[*+\-/]\s*\d+/.test(frToOp) && !/\d+\s*\*\*\s*2/.test(frToOp)) return null;
+  try{
+    // Safe eval: only digits and operators
+    if(!/^[\d+\-*/().\s]+$/.test(frToOp)) return null;
+    const result = Function('"use strict";return ('+frToOp+')')();
+    if(typeof result === 'number' && isFinite(result)){
+      return { result, expression: frToOp };
+    }
+  }catch(e){ return null; }
+  return null;
+}
+
+// ===== Conversion =====
+function tryConvert(q){
+  const lower = q.toLowerCase();
+  const conversions = [
+    {re:/(\d+)\s*km\s*(?:en|en miles|en mile)/i, from:'km', to:'mi', factor:0.621371, label:'miles'},
+    {re:/(\d+)\s*miles?\s*(?:en|en km)/i, from:'mi', to:'km', factor:1.60934, label:'km'},
+    {re:/(\d+)\s*kg\s*(?:en|en lb)/i, from:'kg', to:'lb', factor:2.20462, label:'lb'},
+    {re:/(\d+)\s*lb\s*(?:en|en kg)/i, from:'lb', to:'kg', factor:0.453592, label:'kg'},
+    {re:/(\d+)\s*°?c\s*(?:en|en °?f)/i, from:'c', to:'f', factor:null, label:'°F'},
+    {re:/(\d+)\s*°?f\s*(?:en|en °?c)/i, from:'f', to:'c', factor:null, label:'°C'}
+  ];
+  for(const c of conversions){
+    const m = q.match(c.re);
+    if(m){
+      const val = parseFloat(m[1]);
+      let result;
+      if(c.from==='c') result = val*9/5+32;
+      else if(c.from==='f') result = (val-32)*5/9;
+      else result = val*c.factor;
+      return { value: Math.round(result*100)/100, from:c.from, to:c.to, label:c.label, original:val };
+    }
+  }
+  return null;
+}
+
+// ===== Traducteur =====
+async function translate(text, targetLang){
+  const langs = {en:'anglais',es:'espagnol',fr:'français'};
+  const response = await askGroq([
+    {role:'system', content:`Traduis le texte suivant en ${langs[targetLang]}. Réponds UNIQUEMENT avec la traduction, rien d'autre.`},
+    {role:'user', content:text}
+  ]);
+  return response.content;
+}
+
+// ===== Météo détaillée =====
+async function getWeather(city){
+  try{
+    // Geocode
+    const geoR = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(city)+'&limit=1');
+    const geoD = await geoR.json();
+    if(!geoD.length) return null;
+    const lat = parseFloat(geoD[0].lat), lon = parseFloat(geoD[0].lon);
+    // Weather
+    const wR = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code&forecast_days=1&timezone=auto`);
+    const wD = await wR.json();
+    return {
+      city: geoD[0].display_name.split(',')[0],
+      temp: Math.round(wD.current.temperature_2m),
+      code: wD.current.weather_code,
+      wind: Math.round(wD.current.wind_speed_10m),
+      lat, lon
+    };
+  }catch(e){ return null; }
+}
+
+function weatherEmoji(code){
+  const codes = {0:'☀️',1:'🌤',2:'⛅',3:'☁️',45:'🌫',48:'🌫',51:'🌦',53:'🌦',55:'🌧',61:'🌧',63:'🌧',65:'🌧',71:'❄',73:'❄',75:'❄',77:'❄',80:'🌧',81:'🌧',82:'⛈',95:'⛈',96:'⛈',99:'⛈'};
+  return codes[code]||'🌤';
+}
+
+// ===== Actualités RSS =====
+async function getNews(){
+  try{
+    // Using rss2json free service
+    const r = await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent('https://www.franceinfo.fr/rss.xml'));
+    const d = await r.json();
+    if(d.items && d.items.length>0){
+      return d.items.slice(0,5).map(i=>({title:i.title, link:i.link, pubDate:i.pubDate}));
+    }
+  }catch(e){ console.error('News error:',e); }
+  return null;
+}
+
+// ===== Rappels =====
+const reminders = JSON.parse(localStorage.getItem('jarvis_reminders')||'[]');
+function scheduleReminder(text, minutes){
+  const id = Date.now();
+  const timeoutId = setTimeout(()=>{
+    if('Notification' in window && Notification.permission==='granted'){
+      new Notification('⏰ Rappel Jarvis', {body:text, icon:'https://via.placeholder.com/192'});
+    }
+    speak('Rappel : '+text);
+    // Remove from list
+    const idx = reminders.findIndex(r=>r.id===id);
+    if(idx>=0){ reminders.splice(idx,1); localStorage.setItem('jarvis_reminders', JSON.stringify(reminders)); }
+  }, minutes*60000);
+  reminders.push({id, text, minutes, timeoutId: String(timeoutId)});
+  localStorage.setItem('jarvis_reminders', JSON.stringify(reminders));
+  return id;
+}
+
+if('Notification' in window && Notification.permission==='default'){
+  // Will request on first user interaction
 }
 
 // ===== Exécution des outils =====
@@ -287,26 +476,19 @@ async function executeTool(v){
   // Route/itinéraire with OSRM
   if(v.app==='route'){
     try{
-      // Geocode origin and destination
       const geocode = async (query)=>{
         const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(query)+'&limit=1');
         const d = await r.json();
         return d.length>0 ? {lat:parseFloat(d[0].lat), lon:parseFloat(d[0].lon), name:d[0].display_name} : null;
       };
-      
       const [orig, dest] = await Promise.all([
         v.origin ? geocode(v.origin) : null,
         geocode(v.destination)
       ]);
+      if(!dest) throw new Error('Destination introuvable: '+v.destination);
+      const from = orig || dest;
       
-      if(!dest){
-        throw new Error('Destination introuvable: '+v.destination);
-      }
-      const from = orig || dest; // If no origin, start from destination (show destination area)
-      
-      // Get route from OSRM
-      let routeGeo = null;
-      let distance = '', duration = '';
+      let routeGeo = null, distance = '', duration = '';
       if(orig && (orig.lat!==dest.lat || orig.lon!==dest.lon)){
         try{
           const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
@@ -314,25 +496,20 @@ async function executeTool(v){
           const osrmData = await osrmResponse.json();
           if(osrmData.routes && osrmData.routes.length>0){
             routeGeo = osrmData.routes[0].geometry;
-            const km = (osrmData.routes[0].distance/1000).toFixed(1);
-            const min = Math.round(osrmData.routes[0].duration/60);
-            distance = km+' km';
-            duration = min+' min';
+            distance = (osrmData.routes[0].distance/1000).toFixed(1)+' km';
+            duration = Math.round(osrmData.routes[0].duration/60)+' min';
           }
         }catch(e){ console.error('OSRM error:',e); }
       }
       
-      // Create Leaflet map with route and overlay info banner
       const mapId = 'route-'+Date.now();
       const mapContainer = document.createElement('div');
       mapContainer.style.cssText = 'position:relative;width:100%;max-width:520px;margin:8px 0';
-      
       const mapDiv = document.createElement('div');
       mapDiv.id = mapId;
       mapDiv.style.cssText = 'width:100%;height:350px;border:1px solid var(--border);border-radius:12px';
       mapContainer.append(mapDiv);
       
-      // Overlay banner with distance/duration on top of map
       if(distance || duration){
         const banner = document.createElement('div');
         banner.style.cssText = 'position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1000;background:rgba(4,10,20,0.85);color:#e8f4ff;padding:8px 16px;border-radius:99px;font-size:14px;font-weight:600;white-space:nowrap;backdrop-filter:blur(4px);border:1px solid #24415c';
@@ -343,19 +520,9 @@ async function executeTool(v){
       
       setTimeout(()=>{
         const map = L.map(mapId).setView([dest.lat,dest.lon],12);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
-          attribution:'© OpenStreetMap contributors'
-        }).addTo(map);
-        
-        // Add origin marker
-        L.marker([from.lat,from.lon]).addTo(map)
-          .bindPopup('<strong>Départ</strong><br>'+(v.origin||from.name));
-        
-        // Add destination marker
-        L.marker([dest.lat,dest.lon]).addTo(map)
-          .bindPopup('<strong>Arrivée</strong><br>'+v.destination);
-        
-        // Add route polyline
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
+        L.marker([from.lat,from.lon]).addTo(map).bindPopup('<strong>Départ</strong><br>'+(v.origin||from.name));
+        L.marker([dest.lat,dest.lon]).addTo(map).bindPopup('<strong>Arrivée</strong><br>'+v.destination);
         if(routeGeo){
           const latlngs = routeGeo.coordinates.map(c=>[c[1],c[0]]);
           L.polyline(latlngs, {color:'#6fd3ff', weight:5, opacity:0.8}).addTo(map);
@@ -365,16 +532,12 @@ async function executeTool(v){
         }
       },100);
       
-      // Info card - just the Google Maps link (distance/duration now on map overlay)
       const infoDiv = document.createElement('div');
       infoDiv.className = 'card';
-      let infoHtml = `<strong>${v.origin||'Départ'} → ${v.destination}</strong>`;
-      infoHtml += `<br><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(v.origin||from.name)}&destination=${encodeURIComponent(v.destination)}" target="_blank" rel="noopener" style="color:var(--acc)">📱 Ouvrir dans Google Maps pour le guidage turn-by-turn</a>`;
-      infoDiv.innerHTML = infoHtml;
+      infoDiv.innerHTML = `<strong>${v.origin||'Départ'} → ${v.destination}</strong><br><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(v.origin||from.name)}&destination=${encodeURIComponent(v.destination)}" target="_blank" rel="noopener" style="color:var(--acc)">📱 Ouvrir dans Google Maps pour le guidage</a>`;
       $('log').append(infoDiv);
       $('log').scrollTop = 1e9;
       return 'Itinéraire affiché'+(distance?' ('+distance+', '+duration+')':'');
-      
     }catch(err){
       console.error('Route error:',err);
       const errDiv = document.createElement('div');
@@ -386,30 +549,49 @@ async function executeTool(v){
     }
   }
   
+  // Météo détaillée
+  if(v.app==='weather'){
+    const w = await getWeather(v.texte || userLocation.name);
+    if(w){
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `<strong>${weatherEmoji(w.code)} Météo à ${w.city}</strong><br>🌡 ${w.temp}°C · 💨 ${w.wind} km/h`;
+      $('log').append(card);
+      $('log').scrollTop = 1e9;
+      return `Météo à ${w.city} : ${w.temp} degrés`;
+    }
+    return 'Météo indisponible';
+  }
+  
+  // Actualités
+  if(v.app==='news'){
+    const news = await getNews();
+    if(news){
+      const card = document.createElement('div');
+      card.className = 'card';
+      let html = '<strong>📰 Actualités :</strong><br>';
+      news.forEach((n,i)=>{ html += `<br>${i+1}. <a href="${n.link}" target="_blank" rel="noopener">${n.title}</a>`; });
+      card.innerHTML = html;
+      $('log').append(card);
+      $('log').scrollTop = 1e9;
+      return news.length+' actualités affichées';
+    }
+    return 'Actualités indisponibles';
+  }
+  
   if(v.app==='music_both'){
-    // Show both Spotify and YouTube buttons
     const spotifyUrl = 'https://open.spotify.com/search/'+encodeURIComponent(v.texte);
     const youtubeUrl = 'https://www.youtube.com/results?search_query='+encodeURIComponent(v.texte);
-    
     const container = document.createElement('div');
     container.style.cssText = 'margin:8px 0;text-align:center';
-    
     const spotifyBtn = document.createElement('a');
-    spotifyBtn.href = spotifyUrl;
-    spotifyBtn.target = '_blank';
-    spotifyBtn.rel = 'noopener';
-    spotifyBtn.className = 'action-btn';
-    spotifyBtn.textContent = '🎵 Spotify';
+    spotifyBtn.href = spotifyUrl; spotifyBtn.target = '_blank'; spotifyBtn.rel = 'noopener';
+    spotifyBtn.className = 'action-btn'; spotifyBtn.textContent = '🎵 Spotify';
     spotifyBtn.style.cssText += 'background:#1DB954;color:#fff;border-color:#1DB954';
-    
     const youtubeBtn = document.createElement('a');
-    youtubeBtn.href = youtubeUrl;
-    youtubeBtn.target = '_blank';
-    youtubeBtn.rel = 'noopener';
-    youtubeBtn.className = 'action-btn';
-    youtubeBtn.textContent = '▶️ YouTube';
+    youtubeBtn.href = youtubeUrl; youtubeBtn.target = '_blank'; youtubeBtn.rel = 'noopener';
+    youtubeBtn.className = 'action-btn'; youtubeBtn.textContent = '▶️ YouTube';
     youtubeBtn.style.cssText += 'background:#FF0000;color:#fff;border-color:#FF0000';
-    
     container.append(spotifyBtn, youtubeBtn);
     $('log').append(container);
     $('log').scrollTop = 1e9;
@@ -418,17 +600,14 @@ async function executeTool(v){
   
   if(!Object.hasOwn(CONFIG.apps, v.app)) throw new Error('application inconnue');
 
-  // Redirect location searches from google to maps
   const textLower = (v.texte||'').toLowerCase();
   const isLocationSearch = CONFIG.locationKeywords.some(kw=>textLower.includes(kw));
   if(v.app==='google' && isLocationSearch) v.app='maps';
 
   const url = CONFIG.apps[v.app][1](v);
 
-  // Maps/Google: show interactive map with POI markers
   if(v.app==='maps' || v.app==='google'){
     try{
-      // Extract location from search text
       let geocodeQuery = v.texte;
       const locationPatterns = [
         /(?:à côté de|près de|pres de|near|around|dans|à|vers)\s+(.+)/i,
@@ -438,14 +617,10 @@ async function executeTool(v){
         const match = v.texte.match(pattern);
         if(match && match[1]){ geocodeQuery = match[1].trim(); break; }
       }
-
-      // Geocode via Nominatim
       const geoResponse = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(geocodeQuery)+'&limit=1');
       const geoData = await geoResponse.json();
       if(geoData && geoData.length>0){
         const cityLat = parseFloat(geoData[0].lat), cityLon = parseFloat(geoData[0].lon);
-
-        // Query Overpass for POI
         const isRestSearch = CONFIG.poiTypes.test(v.texte);
         let overpassQuery = '';
         if(isRestSearch){
@@ -455,7 +630,6 @@ async function executeTool(v){
             : /hotel|hôtel/i.test(v.texte)?'hotel':'restaurant';
           overpassQuery = `[out:json];node["amenity"="${poiType}"](around:3000,${cityLat},${cityLon});out;`;
         }
-
         let pois = [];
         if(overpassQuery){
           try{
@@ -476,38 +650,25 @@ async function executeTool(v){
             }
           }catch(e){ console.error('Overpass error:',e); }
         }
-
-        // Create Leaflet map
         const mapId = 'map-'+Date.now();
         const mapDiv = document.createElement('div');
         mapDiv.id = mapId;
         mapDiv.style.cssText = 'width:100%;max-width:520px;height:300px;border:1px solid var(--border);border-radius:12px;margin:8px 0';
         $('log').append(mapDiv);
-
         setTimeout(()=>{
           const map = L.map(mapId).setView([cityLat,cityLon],13);
-          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
-            attribution:'© OpenStreetMap contributors'
-          }).addTo(map);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
           const bounds = [];
           pois.forEach(p=>{
             const marker = L.marker([p.lat,p.lon]).addTo(map);
             const isFav = isFavorite(p);
-            marker.bindPopup(
-              `<strong>${p.name}</strong><br>`+
-              (p.cuisine?p.cuisine+'<br>':'')+
-              (p.addr?p.addr+'<br>':'')+
-              `<button class="fav-btn ${isFav?'active':''}" onclick="toggleFavoriteFromPopup('${p.name.replace(/'/g,"\\'")}',${p.lat},${p.lon})">${isFav?'★ Favori':'☆ Favori'}</button><br>`+
-              `<a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}" target="_blank">Voir plus</a>`
-            );
+            marker.bindPopup(`<strong>${p.name}</strong><br>`+(p.cuisine?p.cuisine+'<br>':'')+(p.addr?p.addr+'<br>':'')+`<button class="fav-btn ${isFav?'active':''}" onclick="toggleFavoriteFromPopup('${p.name.replace(/'/g,"\\'")}',${p.lat},${p.lon})">${isFav?'★ Favori':'☆ Favori'}</button><br><a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}" target="_blank">Voir plus</a>`);
             bounds.push([p.lat,p.lon]);
           });
           L.marker([cityLat,cityLon]).addTo(map).bindPopup(`<strong>${geocodeQuery}</strong><br>Centre de recherche`);
           bounds.push([cityLat,cityLon]);
           if(bounds.length>0) map.fitBounds(bounds,{padding:[20,20]});
         },100);
-
-        // List POIs with actions
         if(pois.length>0){
           const listDiv = document.createElement('div');
           listDiv.className = 'card';
@@ -515,11 +676,7 @@ async function executeTool(v){
           html += `<button class="share-btn" onclick="sharePOIsFromLog(${JSON.stringify(pois).replace(/"/g,'&quot;')},'${geocodeQuery.replace(/'/g,"\\'")}')">📤 Partager</button>`;
           pois.slice(0,10).forEach((p,i)=>{
             const isFav = isFavorite(p);
-            html += `<br>${i+1}. <strong>${p.name}</strong>`+
-              `<button class="fav-btn ${isFav?'active':''}" onclick="toggleFavoriteFromLog(${JSON.stringify(p).replace(/"/g,'&quot;')},this)">${isFav?'★':'☆'}</button>`+
-              (p.cuisine?' ('+p.cuisine+')':'')+
-              (p.addr?'<br>&nbsp;&nbsp;'+p.addr:'')+
-              `<br>&nbsp;&nbsp;<a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}" target="_blank" rel="noopener">Voir sur la carte</a>`;
+            html += `<br>${i+1}. <strong>${p.name}</strong><button class="fav-btn ${isFav?'active':''}" onclick="toggleFavoriteFromLog(${JSON.stringify(p).replace(/"/g,'&quot;')},this)">${isFav?'★':'☆'}</button>`+(p.cuisine?' ('+p.cuisine+')':'')+(p.addr?'<br>&nbsp;&nbsp;'+p.addr:'')+`<br>&nbsp;&nbsp;<a href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}" target="_blank" rel="noopener">Voir sur la carte</a>`;
           });
           if(pois.length>10) html += '<br><em>... et '+(pois.length-10)+' autres</em>';
           listDiv.innerHTML = html;
@@ -541,7 +698,6 @@ async function executeTool(v){
       errDiv.textContent = 'Erreur carte: '+err.message;
       $('log').append(errDiv);
     }
-    // Fallback link
     const a = document.createElement('a');
     a.href = url; a.target='_blank'; a.rel='noopener';
     a.className = 'action-btn';
@@ -550,20 +706,17 @@ async function executeTool(v){
     return 'Carte indisponible, lien affiché.';
   }
 
-  // Other apps: simple link button
   const a = document.createElement('a');
   a.href = url; a.target='_blank'; a.rel='noopener';
   a.className = 'action-btn';
   a.textContent = 'Ouvrir '+CONFIG.apps[v.app][0];
   $('log').append(a);
   $('log').scrollTop = 1e9;
-  return 'Bouton affiché, rien n’est encore envoyé ni enregistré.';
+  return 'Bouton affiché.';
 }
 
-// Global functions for onclick handlers
 window.toggleFavoriteFromPopup = function(name, lat, lon){
-  const poi = {name, lat, lon};
-  const added = toggleFavorite(poi);
+  const added = toggleFavorite({name, lat, lon});
   setStatus(added?'Ajouté aux favoris':'Retiré des favoris');
   setTimeout(()=>setStatus(''),2000);
 };
@@ -572,24 +725,14 @@ window.toggleFavoriteFromLog = function(poi, btn){
   btn.className = 'fav-btn '+(added?'active':'');
   btn.textContent = added?'★':'☆';
 };
-window.sharePOIsFromLog = function(pois, query){
-  sharePOIs(pois, query);
-};
+window.sharePOIsFromLog = function(pois, query){ sharePOIs(pois, query); };
 
 // ===== Appel API Groq =====
 async function askGroq(messages){
   const response = await fetch('https://api.groq.com/openai/v1/chat/completions',{
     method:'POST',
-    headers:{
-      'Content-Type':'application/json',
-      'Authorization':'Bearer '+apiKey
-    },
-    body:JSON.stringify({
-      model:'openai/gpt-oss-120b',
-      messages:messages,
-      temperature:0.7,
-      max_tokens:500
-    })
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+apiKey},
+    body:JSON.stringify({model:'openai/gpt-oss-120b',messages:messages,temperature:0.7,max_tokens:500})
   });
   if(!response.ok){
     const err = await response.json();
@@ -599,14 +742,57 @@ async function askGroq(messages){
   return data.choices[0].message;
 }
 
-// ===== Détection d'intention côté client =====
+// ===== Détection d'intention =====
 function detectAction(q){
   const lower = q.toLowerCase();
   
-  // Itinéraire / directions - extract origin and destination
+  // Calculatrice
+  const math = tryMath(q);
+  if(math) return {app:'calc', result:math.result, expression:math.expression, texte:q};
+  
+  // Conversion
+  const conv = tryConvert(q);
+  if(conv) return {app:'convert', ...conv, texte:q};
+  
+  // Météo
+  if(/météo|meteo|temps|weather|température|temperature/.test(lower)){
+    let city = '';
+    const m = q.match(/(?:à|à|pour|de|de)\s+(.+)/i);
+    if(m && m[1]) city = m[1].trim();
+    return {app:'weather', texte:city||userLocation.name};
+  }
+  
+  // Actualités
+  if(/actualité|actualités|news|infos|journal|presse/.test(lower)){
+    return {app:'news', texte:q};
+  }
+  
+  // Rappel
+  const remMatch = q.match(/(?:rappelle|rappel|remind).*(?:à|à|pour)\s*(\d+)\s*(?:heures?|h|min|minutes?)/i);
+  if(remMatch || /rappelle|rappel|remind/.test(lower)){
+    const minMatch = q.match(/(\d+)\s*(heures?|h|min|minutes?)/i);
+    let minutes = 60;
+    if(minMatch){
+      const val = parseInt(minMatch[1]);
+      minutes = /heure|^h/.test(minMatch[2]) ? val*60 : val;
+    }
+    const remText = q.replace(/rappelle|rappel|remind|à|à|pour|\d+\s*(heures?|h|min|minutes?)/gi,'').trim();
+    return {app:'reminder', texte:remText||q, minutes};
+  }
+  
+  // Traducteur
+  const transMatch = q.match(/(?:traduis|traduction|translate)\s+(?:en|en|to)\s+(anglais|anglais|espagnol|français|français|english|spanish)/i);
+  if(transMatch || /traduis|traduction/.test(lower)){
+    let target = 'en';
+    if(/espagnol|spanish|es/.test(lower)) target = 'es';
+    else if(/français|french|fr/.test(lower)) target = 'fr';
+    const textToTranslate = q.replace(/traduis|traduction|translate|en|en|to|anglais|espagnol|français|english|spanish/gi,'').trim();
+    return {app:'translate', texte:textToTranslate, target};
+  }
+  
+  // Itinéraire
   if(/itinéraire|itinerary|chemin|route|comment aller|directions|trajet/.test(lower)){
     let origin = '', destination = '';
-    // Patterns: "de X vers Y", "X vers Y", "X à Y", "X -> Y"
     const patterns = [
       /(?:de|depuis)\s+(.+?)\s+(?:vers|à|pour)\s+(.+)/i,
       /(.+?)\s+(?:vers|à|pour|->|→)\s+(.+)/i,
@@ -614,42 +800,26 @@ function detectAction(q){
     ];
     for(const p of patterns){
       const m = q.match(p);
-      if(m && m[1] && m[2]){
-        origin = m[1].trim();
-        destination = m[2].trim();
-        break;
-      }
+      if(m && m[1] && m[2]){ origin = m[1].trim(); destination = m[2].trim(); break; }
     }
-    // If only one location, treat as destination
     if(!destination){
-      const destPatterns = [/(?:vers|à|pour)\s+(.+)/i];
-      for(const p of destPatterns){
-        const m = q.match(p);
-        if(m && m[1]){ destination = m[1].trim(); break; }
-      }
+      const m = q.match(/(?:vers|à|pour)\s+(.+)/i);
+      if(m && m[1]) destination = m[1].trim();
     }
-    if(!destination && !origin){
-      return {app:'google', texte:'Précisez votre trajet. Ex: "Itinéraire de Paris vers Namur"'};
-    }
+    if(!destination && !origin) return {app:'google', texte:'Précisez votre trajet. Ex: "Paris vers Namur"'};
     return {app:'route', origin:origin, destination:destination||origin, texte:q};
   }
   
-  // Bare "City1 City2" pattern (e.g., "paris namur") - treat as route
-  // Only if it's short (2-3 words) and doesn't match other action keywords
+  // Bare "City1 City2" pattern
   const words = q.trim().split(/\s+/);
-  const otherActionKeywords = /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|musique|music|youtube|spotify|whatsapp|email|agenda|meteo|météo|qui|quel|comment|pourquoi|où|quand|combien/i;
+  const otherActionKeywords = /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|musique|music|youtube|spotify|whatsapp|email|agenda|meteo|météo|qui|quel|comment|pourquoi|où|quand|combien|traduis|rappelle|actu/i;
   if(words.length>=2 && words.length<=3 && !otherActionKeywords.test(lower)){
-    // Check if both words look like place names (capitalized or known cities)
     const looksLikeRoute = words.every(w=>w.length>2 && w.length<30);
-    if(looksLikeRoute){
-      return {app:'route', origin:words[0], destination:words.slice(1).join(' '), texte:q};
-    }
+    if(looksLikeRoute) return {app:'route', origin:words[0], destination:words.slice(1).join(' '), texte:q};
   }
   
-  // Maps / restaurants / lieux
-  if(CONFIG.locationKeywords.some(kw=>lower.includes(kw)) ||
-     /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|où est/.test(lower)){
-    // Extract location
+  // Maps / restaurants
+  if(CONFIG.locationKeywords.some(kw=>lower.includes(kw)) || /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|où est/.test(lower)){
     let location = q;
     const patterns = [
       /(?:à côté de|près de|pres de|near|around|dans|à|vers|pour)\s+(.+)/i,
@@ -662,48 +832,21 @@ function detectAction(q){
     return {app:'maps', texte:location};
   }
   
-  // YouTube / Spotify / musique - show both links for general music requests
+  // Musique
   if(/musique|music|chanson|song|playlist|album|titre/.test(lower)){
-    // Check if specific platform mentioned
     const wantsSpotify = /spotify/.test(lower);
     const wantsYoutube = /youtube|vidéo|video|clip/.test(lower);
-    
-    if(wantsSpotify && !wantsYoutube){
-      return {app:'spotify', texte:q};
-    }
-    if(wantsYoutube && !wantsSpotify){
-      return {app:'youtube', texte:q};
-    }
-    // General music request: show both
+    if(wantsSpotify && !wantsYoutube) return {app:'spotify', texte:q};
+    if(wantsYoutube && !wantsSpotify) return {app:'youtube', texte:q};
     return {app:'music_both', texte:q};
   }
   
-  // YouTube / vidéo spécifique
-  if(/youtube|vidéo|video|clip/.test(lower)){
-    return {app:'youtube', texte:q};
-  }
+  if(/youtube|vidéo|video|clip/.test(lower)) return {app:'youtube', texte:q};
+  if(/spotify|playlist|album/.test(lower)) return {app:'spotify', texte:q};
+  if(/whatsapp|message|envoyer.*à|texter/.test(lower)) return {app:'whatsapp', texte:q};
+  if(/email|e-mail|mail|courriel/.test(lower)) return {app:'mail', texte:q};
+  if(/agenda|rendez-vous|rdv|calendrier|évenement|evenement/.test(lower)) return {app:'agenda', texte:q, titre:q};
   
-  // Spotify spécifique
-  if(/spotify|playlist|album/.test(lower)){
-    return {app:'spotify', texte:q};
-  }
-  
-  // WhatsApp / message
-  if(/whatsapp|message|envoyer.*à|texter/.test(lower)){
-    return {app:'whatsapp', texte:q};
-  }
-  
-  // Email
-  if(/email|e-mail|mail|courriel/.test(lower)){
-    return {app:'mail', texte:q};
-  }
-  
-  // Agenda / rendez-vous
-  if(/agenda|rendez-vous|rdv|calendrier|évenement|evenement/.test(lower)){
-    return {app:'agenda', texte:q, titre:q};
-  }
-  
-  // Default: Google search
   return {app:'google', texte:q};
 }
 
@@ -713,157 +856,143 @@ async function ask(q){
   if(!q || busy) return;
   if(!apiKey){ setStatus('Entrez votre clé API Groq ci-dessus.'); return; }
 
-  busy = true;
-  mode = 'think';
-  showBusy(true);
+  busy = true; mode = 'think'; showBusy(true);
   $('log').textContent = '';
   show(q,'u');
   const out = show('…');
 
-  // Detect action client-side
   const action = detectAction(q);
   const isAction = action.app !== 'google' ||
     CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
-    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|email|agenda|rdv|musique|music|chanson|playlist|album/.test(q.toLowerCase());
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder/.test(q.toLowerCase());
 
   if(isAction){
-    // Execute action directly, then get LLM confirmation
-    out.textContent = 'J\'exécute l\'action...';
+    out.textContent = 'J\'exécute...';
     try{
+      // Handle special apps that don't need executeTool
+      if(action.app==='calc'){
+        out.textContent = `${action.expression} = ${action.result}`;
+        speak(`${action.expression} fait ${action.result}`);
+        hist = [...hist, {role:'user',content:q},{role:'assistant',content:out.textContent}].slice(-CONFIG.maxHistory);
+        saveHist(); setStatus(''); busy=false; showBusy(false); return;
+      }
+      if(action.app==='convert'){
+        const units = {km:'km',mi:'miles',kg:'kg',lb:'lb',c:'°C',f:'°F'};
+        const resultText = `${action.original} ${units[action.from]} = ${action.value} ${action.label}`;
+        out.textContent = resultText;
+        speak(resultText);
+        hist = [...hist, {role:'user',content:q},{role:'assistant',content:resultText}].slice(-CONFIG.maxHistory);
+        saveHist(); setStatus(''); busy=false; showBusy(false); return;
+      }
+      if(action.app==='reminder'){
+        if('Notification' in window && Notification.permission==='default'){
+          Notification.requestPermission();
+        }
+        scheduleReminder(action.texte, action.minutes);
+        out.textContent = `Rappel programmé dans ${action.minutes} min : "${action.texte}"`;
+        speak(out.textContent);
+        hist = [...hist, {role:'user',content:q},{role:'assistant',content:out.textContent}].slice(-CONFIG.maxHistory);
+        saveHist(); setStatus(''); busy=false; showBusy(false); return;
+      }
+      if(action.app==='translate'){
+        out.textContent = 'Traduction...';
+        const translation = await translate(action.texte, action.target);
+        out.textContent = translation;
+        speak(translation);
+        hist = [...hist, {role:'user',content:q},{role:'assistant',content:translation}].slice(-CONFIG.maxHistory);
+        saveHist(); setStatus(''); busy=false; showBusy(false); return;
+      }
+      
       await executeTool(action);
-      // Get brief confirmation from LLM
       const msgs = [{role:'user', content:q}];
-      const intro = {role:'system', content:
-        `Tu es Jarvis. L'utilisateur a demandé : "${q}". `+
-        `L'action a été exécutée (bouton/carte affiché). `+
-        `Réponds en une phrase brève en français pour confirmer.`
-      };
+      const intro = {role:'system', content:`Tu es Jarvis. L'utilisateur a demandé : "${q}". L'action a été exécutée. Réponds en une phrase brève dans la langue ${currentLang}.`};
       const responseMsg = await askGroq([intro, ...msgs]);
       out.textContent = responseMsg.content;
       hist = [...hist, {role:'user', content:q}, {role:'assistant', content:responseMsg.content}].slice(-CONFIG.maxHistory);
-      saveHist();
-      setStatus('');
-      speak(responseMsg.content);
+      saveHist(); setStatus(''); speak(responseMsg.content);
     }catch(err){
       out.textContent='';
-      if(err.message.includes('Rate limit') || err.message.includes('rate_limit') || err.message.includes('Limit')){
-        setStatus('Limite API atteinte. Attendez 10 secondes.');
-      }else{
-        setStatus('Erreur: '+err.message);
-      }
+      if(err.message.includes('Rate limit')||err.message.includes('Limit')) setStatus('Limite API. Attendez 10s.');
+      else setStatus('Erreur: '+err.message);
       console.error(err);
     }
-    busy = false;
-    showBusy(false);
-    return;
+    busy = false; showBusy(false); return;
   }
 
-  // Simple question: just get LLM response
+  // Simple question
   const msgs = [...hist.slice(-10), {role:'user', content:q}];
-  const intro = {role:'system', content:
-    `Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, de façon brève et utile. `+
-    `Date et heure : ${new Date().toLocaleString('fr-FR')}.`
-  };
-
+  const langNames = {fr:'français',en:'anglais',es:'espagnol'};
+  const intro = {role:'system', content:`Tu es Jarvis, un assistant vocal. Réponds en ${langNames[currentLang]}, en 1 à 3 phrases, de façon brève. Date : ${new Date().toLocaleString(currentLang==='fr'?'fr-FR':currentLang==='en'?'en-US':'es-ES')}.`};
   try{
     const responseMsg = await askGroq([intro, ...msgs]);
     out.textContent = responseMsg.content;
     hist = [...msgs, {role:'assistant', content:responseMsg.content}].slice(-CONFIG.maxHistory);
-    saveHist();
-    setStatus('');
-    speak(responseMsg.content);
+    saveHist(); setStatus(''); speak(responseMsg.content);
   }catch(err){
-    mode='idle';
-    out.textContent='';
-    if(err.message.includes('Rate limit') || err.message.includes('rate_limit') || err.message.includes('Limit')){
-      setStatus('Limite API atteinte (10 req/min). Attendez 10 secondes.');
-    }else{
-      setStatus('Erreur: '+err.message);
-    }
+    mode='idle'; out.textContent='';
+    if(err.message.includes('Rate limit')||err.message.includes('Limit')) setStatus('Limite API (10 req/min). Attendez 10s.');
+    else setStatus('Erreur: '+err.message);
     console.error(err);
   }
-  busy = false;
-  showBusy(false);
+  busy = false; showBusy(false);
 }
 
 // ===== Événements =====
-$('f').onsubmit = e=>{
-  e.preventDefault();
-  const q = $('q').value;
-  if(!busy){ $('q').value=''; ask(q); }
-};
+$('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
+$('q').addEventListener('focus', ()=>{ setTimeout(()=>{ $('q').scrollIntoView({behavior:'smooth',block:'center'}); },300); });
+document.querySelectorAll('.chip').forEach(chip=>{ chip.onclick = ()=>{ if(!busy) ask(chip.dataset.q); }; });
 
-// Scroll on input focus (mobile keyboard)
-$('q').addEventListener('focus', ()=>{
-  setTimeout(()=>{ $('q').scrollIntoView({behavior:'smooth', block:'center'}); }, 300);
-});
-
-// Suggestion chips
-document.querySelectorAll('.chip').forEach(chip=>{
-  chip.onclick = ()=>{
-    if(!busy) ask(chip.dataset.q);
-  };
-});
-
-// Web Speech API for dictation
+// Web Speech API
 const SpeechRecognition = window.SpeechRecognition||window.webkitSpeechRecognition;
 let recognition = null;
 if(SpeechRecognition){
   recognition = new SpeechRecognition();
   recognition.continuous = true;
   recognition.interimResults = true;
-  recognition.lang = 'fr-FR';
+  recognition.lang = currentLang==='fr'?'fr-FR':currentLang==='en'?'en-US':'es-ES';
   recognition.onresult = (event)=>{
     let interim='', final='';
-    for(let i=event.resultIndex; i<event.results.length; i++){
-      const transcript = event.results[i][0].transcript;
-      if(event.results[i].isFinal) final+=transcript;
-      else interim+=transcript;
+    for(let i=event.resultIndex;i<event.results.length;i++){
+      const t = event.results[i][0].transcript;
+      if(event.results[i].isFinal) final+=t; else interim+=t;
     }
     if(interim) setStatus(interim);
     if(final){ heard+=' '+final; setStatus(heard); }
   };
   recognition.onend = ()=>{
-    listening=false;
-    $('mic').textContent='Parler';
+    listening=false; $('mic').textContent='Parler';
     if(mode==='listen') mode='idle';
     if(heard.trim()){ ask(heard); heard=''; }
   };
-  recognition.onerror = (event)=>{
-    setStatus('Erreur micro: '+event.error);
-    listening=false;
-    $('mic').textContent='Parler';
-  };
+  recognition.onerror = (event)=>{ setStatus('Erreur micro: '+event.error); listening=false; $('mic').textContent='Parler'; };
   $('mic').hidden = false;
 }
 
 $('mic').onclick = ()=>{
-  if(!recognition){ setStatus('Micro non supporté. Écris ta question.'); return; }
-  if(listening){
-    recognition.stop();
-  }else{
+  if(!recognition){ setStatus('Micro non supporté.'); return; }
+  if(listening){ recognition.stop(); }
+  else{
     window.speechSynthesis && speechSynthesis.cancel();
-    heard=''; listening=true;
-    $('mic').textContent='Terminé';
-    mode='listen';
+    heard=''; listening=true; $('mic').textContent='Terminé'; mode='listen';
     recognition.start();
   }
 };
 
-// API Key management
+// API Key
 $('saveKey').onclick = ()=>{
   const key = $('apiKey').value.trim();
   if(key.startsWith('gsk_')){
-    apiKey = key;
-    localStorage.setItem('groq_api_key', key);
+    apiKey = key; localStorage.setItem('groq_api_key',key);
     $('apiKeyForm').hidden = true;
-    setStatus('Clé API sauvegardée !');
-    setTimeout(()=>setStatus(''),3000);
-  }else{
-    setStatus('Clé invalide (doit commencer par gsk_)');
-  }
+    setStatus('Clé sauvegardée !'); setTimeout(()=>setStatus(''),3000);
+  }else setStatus('Clé invalide (gsk_...)');
 };
 if(apiKey) $('apiKeyForm').hidden = true;
+
+// PWA Service Worker
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
 
 </script>
 </body>
