@@ -634,35 +634,24 @@ async function executeTool(v){
       let transportOptions = [];
       if(orig && (orig.lat!==dest.lat || orig.lon!==dest.lon)){
         try{
-          // Fetch routes for all transport modes in parallel
-          const modes = [
-            {profile:'driving', icon:'🚗', label:'Voiture'},
-            {profile:'bike', icon:'🚲', label:'Vélo'},
-            {profile:'foot', icon:'🚶', label:'Marche'}
-          ];
-          const modeResults = await Promise.all(modes.map(async mode=>{
-            try{
-              const url = `https://router.project-osrm.org/route/v1/${mode.profile}/${from.lon},${from.lat};${dest.lon},${dest.lat}?overview=false`;
-              const r = await fetch(url);
-              const d = await r.json();
-              if(d.routes && d.routes.length>0){
-                const km = (d.routes[0].distance/1000).toFixed(0);
-                const min = Math.round(d.routes[0].duration/60);
-                return {...mode, km, minutes:min, duration:formatDuration(min)};
-              }
-            }catch(e){}
-            return null;
-          }));
-          transportOptions = modeResults.filter(Boolean);
-          
-          // Use driving route for the map polyline
+          // Get driving route from OSRM (only profile supported by demo server)
           const drivingUrl = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
           const osrmResponse = await fetch(drivingUrl);
           const osrmData = await osrmResponse.json();
           if(osrmData.routes && osrmData.routes.length>0){
             routeGeo = osrmData.routes[0].geometry;
-            distance = (osrmData.routes[0].distance/1000).toFixed(1)+' km';
-            duration = formatDuration(Math.round(osrmData.routes[0].duration/60));
+            const km = parseFloat((osrmData.routes[0].distance/1000).toFixed(0));
+            const drivingMin = Math.round(osrmData.routes[0].duration/60);
+            distance = km+' km';
+            duration = formatDuration(drivingMin);
+            
+            // Estimate other transport modes from distance
+            // Average speeds: bike 15 km/h, walking 5 km/h
+            transportOptions = [
+              {icon:'🚗', label:'Voiture', km, duration:formatDuration(drivingMin)},
+              {icon:'🚲', label:'Vélo', km, duration:formatDuration(Math.round(km/15*60))},
+              {icon:'🚶', label:'Marche', km, duration:formatDuration(Math.round(km/5*60))}
+            ];
           }
         }catch(e){ console.error('OSRM error:',e); }
       }
