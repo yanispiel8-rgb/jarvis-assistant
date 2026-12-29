@@ -55,6 +55,7 @@ input{flex:1;min-width:0}
   display:flex;gap:8px;width:100%;max-width:520px;
   justify-content:space-between;align-items:center;
   font-size:13px;color:var(--dim);
+  padding-right:44px;
 }
 #topbar .widget{
   background:var(--card);border:1px solid var(--border);
@@ -66,9 +67,9 @@ input{flex:1;min-width:0}
 #themeToggle{
   position:fixed;top:12px;right:12px;
   background:var(--card);border:1px solid var(--border);
-  border-radius:50%;width:40px;height:40px;
+  border-radius:50%;width:36px;height:36px;
   display:flex;align-items:center;justify-content:center;
-  cursor:pointer;font-size:18px;z-index:1000;
+  cursor:pointer;font-size:16px;z-index:1001;
 }
 
 /* Sound toggle */
@@ -439,13 +440,32 @@ function weatherEmoji(code){
 // ===== Actualités RSS =====
 async function getNews(){
   try{
-    // Using rss2json free service
-    const r = await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent('https://www.franceinfo.fr/rss.xml'));
-    const d = await r.json();
-    if(d.items && d.items.length>0){
-      return d.items.slice(0,5).map(i=>({title:i.title, link:i.link, pubDate:i.pubDate}));
+    // Use allorigins proxy to bypass CORS, then parse XML
+    const feedUrl = 'https://www.franceinfo.fr/rss.xml';
+    const proxyUrl = 'https://api.allorigins.win/raw?url='+encodeURIComponent(feedUrl);
+    const response = await fetch(proxyUrl);
+    const xmlText = await response.text();
+    const parser = new DOMParser();
+    const xml = parser.parseFromString(xmlText, 'text/xml');
+    const items = xml.querySelectorAll('item');
+    if(items.length>0){
+      return Array.from(items).slice(0,5).map(item=>({
+        title: item.querySelector('title')?.textContent||'',
+        link: item.querySelector('link')?.textContent||'',
+        pubDate: item.querySelector('pubDate')?.textContent||''
+      })).filter(n=>n.title && n.link);
     }
-  }catch(e){ console.error('News error:',e); }
+  }catch(e){
+    console.error('News error:',e);
+    // Fallback: try rss2json
+    try{
+      const r = await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent('https://www.franceinfo.fr/rss.xml'));
+      const d = await r.json();
+      if(d.items && d.items.length>0){
+        return d.items.slice(0,5).map(i=>({title:i.title, link:i.link, pubDate:i.pubDate}));
+      }
+    }catch(e2){ console.error('RSS2JSON fallback error:',e2); }
+  }
   return null;
 }
 
