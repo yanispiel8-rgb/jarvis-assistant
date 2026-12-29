@@ -114,6 +114,14 @@ body.discreet canvas{display:none}
 body.discreet #chips,body.discreet #topbar{display:none}
 body.discreet #log{font-size:18px;text-align:left}
 
+/* Kids mode */
+body.kids-mode{
+  --bg:#1a2a4a;--fg:#ffffff;--acc:#ffd700;--card:#2a3a5a;
+}
+body.kids-mode #log{font-size:20px;text-align:center}
+body.kids-mode .chip{font-size:18px;padding:12px 20px}
+body.kids-mode canvas{filter:hue-rotate(30deg) brightness(1.2)}
+
 /* Card styles */
 .card{
   background:var(--card);border:1px solid var(--border);
@@ -206,6 +214,10 @@ body.discreet #log{font-size:18px;text-align:left}
     <button onclick="showNewsInterests()" style="text-align:left">📰 Intérêts</button>
     <button onclick="exportFavorites()" style="text-align:left">📤 Export</button>
     <button onclick="importFavorites()" style="text-align:left">📥 Import</button>
+    <button onclick="startVoiceNote()" style="text-align:left">📝 Note vocale</button>
+    <button onclick="showVoiceNotes()" style="text-align:left">📖 Mes notes</button>
+    <button onclick="startQuiz()" style="text-align:left">❓ Quiz familial</button>
+    <button id="kidsBtn" onclick="kidsMode=!kidsMode;applyKidsMode()" style="text-align:left">🧒 Enfants</button>
   </div>
 </div>
 
@@ -562,6 +574,24 @@ if('Notification' in window && Notification.permission==='default'){
 
 // ===== Exécution des outils =====
 async function executeTool(v){
+  // Turn-by-turn navigation
+  if(v.app==='navigation'){
+    await startNavigation(v.origin || userLocation.name, v.destination);
+    return `Navigation vers ${v.destination} démarrée`;
+  }
+  
+  // Quiz familial
+  if(v.app==='quiz'){
+    startQuiz();
+    return 'Quiz familial démarré !';
+  }
+  
+  // Voice note
+  if(v.app==='voice_note'){
+    startVoiceNote();
+    return 'Enregistrement de note vocale...';
+  }
+  
   // Near me - use GPS location
   if(v.app==='maps_near_me'){
     const lat = v.lat, lon = v.lon;
@@ -1046,6 +1076,23 @@ function detectAction(q){
     if(m && m[1]) city = m[1].trim();
     return {app:'weather7', texte:city||userLocation.name};
   }
+  // Turn-by-turn navigation
+  if(/guidage|navigation|guidage vocal|turn.by.turn/.test(lower)){
+    const match = q.match(/(?:vers|à|pour)\s+(.+)/i);
+    const dest = match ? match[1].trim() : 'destination';
+    return {app:'navigation', destination:dest, texte:q};
+  }
+  
+  // Quiz familial
+  if(/quiz|question|jeu|quiz familial/.test(lower)){
+    return {app:'quiz', texte:q};
+  }
+  
+  // Voice note
+  if(/note vocale|enregistre note|note vocal/.test(lower)){
+    return {app:'voice_note', texte:q};
+  }
+  
   // Near me / près de moi - use GPS
   if(/près de moi|pres de moi|near me|autour de moi/.test(lower)){
     if(userGPS){
@@ -1229,7 +1276,7 @@ async function ask(q){
   const action = detectAction(q);
   const isAction = action.app !== 'google' ||
     CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
-    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder|photo|image|prévision|7 jours|week-end|dashboard|split|écran|près de moi|near me|autour de moi/.test(q.toLowerCase());
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder|photo|image|prévision|7 jours|week-end|dashboard|split|écran|près de moi|near me|autour de moi|guidage|navigation|quiz|note vocale/.test(q.toLowerCase());
 
   if(isAction){
     out.textContent = 'J\'exécute...';
@@ -2076,6 +2123,184 @@ const NEWS_SOURCES = {
     {url: 'https://elpais.com/rss/actualidad.xml', name: 'El País'},
     {url: 'https://feeds.bbci.co.uk/news/rss.xml', name: 'BBC News'}
   ]
+};
+
+// ===== Guidage turn-by-turn vocal =====
+let navigationActive = false;
+let navigationSteps = [];
+let currentStepIndex = 0;
+
+async function startNavigation(origin, destination){
+  try{
+    const orig = await geocodeWithFallback(origin);
+    const dest = await geocodeWithFallback(destination);
+    if(!orig || !dest){ setStatus('Villes introuvables'); return; }
+    
+    const url = `https://router.project-osrm.org/route/v1/driving/${orig.lon},${orig.lat};${dest.lon},${dest.lat}?steps=true&overview=false`;
+    const r = await fetch(url);
+    const d = await r.json();
+    if(!d.routes || !d.routes.length) { setStatus('Pas de route'); return; }
+    
+    const route = d.routes[0];
+    navigationSteps = [];
+    
+    // Extract steps from legs
+    route.legs.forEach(leg=>{
+      leg.steps.forEach(step=>{
+        if(step.maneuver && step.maneuver.type !== 'depart'){
+          navigationSteps.push({
+            instruction: step.maneuver.instruction || step.maneuver.type,
+            distance: step.distance,
+            duration: step.duration
+          });
+        }
+      });
+    });
+    
+    navigationActive = true;
+    currentStepIndex = 0;
+    setStatus(`🧭 Navigation démarrée : ${navigationSteps.length} instructions`);
+    speak(`Navigation vers ${destination} démarrée.`);
+    
+    // Speak first instructions
+    if(navigationSteps.length>0) speakNextStep();
+    
+  }catch(e){
+    console.error('Navigation error:',e);
+    setStatus('Erreur navigation');
+  }
+}
+
+function speakNextStep(){
+  if(currentStepIndex >= navigationSteps.length){
+    speak('Vous êtes arrivé à destination !');
+    navigationActive = false;
+    return;
+  }
+  const step = navigationSteps[currentStepIndex];
+  const dist = step.distance > 1000 ? `${(step.distance/1000).toFixed(1)} km` : `${Math.round(step.distance)} m`;
+  speak(`Dans ${dist}, ${step.instruction}`);
+  currentStepIndex++;
+  // Auto-advance every 30 seconds (simulation - real would use GPS)
+  setTimeout(speakNextStep, 30000);
+}
+
+// ===== Radar / speed alert (open data) =====
+// French radar open data - simplified list of major highways with radar zones
+const RADAR_ZONES = [
+  {from:'paris', to:'lyon', km: [400, 450], type:'fixe'},
+  {from:'paris', to:'lille', km: [200, 250], type:'fixe'},
+  {from:'lyon', to:'marseille', km: [300, 350], type:'fixe'}
+];
+
+function checkRadarAlert(distanceKm, fromCity, toCity){
+  // Simple radar alert based on distance along route
+  // In production, would use real open data API
+  if(distanceKm > 400 && distanceKm < 500){
+    if('Notification' in window && Notification.permission==='granted'){
+      new Notification('⚠️ Radar à proximité', {body:'Zone de contrôle radar dans 2 km'});
+    }
+    speak('Attention, radar à proximité.');
+  }
+}
+
+// ===== Mode jeunesse =====
+let kidsMode = localStorage.getItem('jarvis_kids_mode')==='on';
+function applyKidsMode(){
+  document.body.classList.toggle('kids-mode', kidsMode);
+  localStorage.setItem('jarvis_kids_mode', kidsMode?'on':'off');
+  const btn = $('kidsBtn');
+  if(btn) btn.textContent = kidsMode ? '🧒 Enfants ON' : '🧒 Enfants';
+  if(kidsMode){
+    // Softer voice
+    voiceSettings.pitch = 1.3;
+    voiceSettings.rate = 0.9;
+    applyVoiceSettings();
+  }
+}
+applyKidsMode();
+
+// ===== Quiz familial =====
+const QUIZ_QUESTIONS = [
+  {q:'Quelle est la capitale de la France ?', a:'Paris', options:['Paris','Lyon','Marseille']},
+  {q:'Combien font 7 fois 8 ?', a:'56', options:['54','56','64']},
+  {q:'Quelle est la plus grande planète du système solaire ?', a:'Jupiter', options:['Mars','Jupiter','Saturne']},
+  {q:'Combien de jours dans une semaine ?', a:'7', options:['5','7','10']},
+  {q:'Quelle est la couleur du ciel par temps clair ?', a:'Bleu', options:['Rouge','Bleu','Vert']}
+];
+let quizActive = false;
+let quizCurrent = 0;
+let quizScore = 0;
+
+function startQuiz(){
+  quizActive = true;
+  quizCurrent = 0;
+  quizScore = 0;
+  askNextQuestion();
+}
+
+function askNextQuestion(){
+  if(quizCurrent >= QUIZ_QUESTIONS.length){
+    speak(`Quiz terminé ! Votre score : ${quizScore} sur ${QUIZ_QUESTIONS.length}.`);
+    show(`🏆 Quiz terminé ! Score : ${quizScore}/${QUIZ_QUESTIONS.length}`);
+    quizActive = false;
+    return;
+  }
+  const q = QUIZ_QUESTIONS[quizCurrent];
+  show(`❓ Question ${quizCurrent+1} : ${q.q}`);
+  speak(q.q + ' Répondez ' + q.options.join(', ') + '.');
+}
+
+window.answerQuiz = function(answer){
+  if(!quizActive) return;
+  const q = QUIZ_QUESTIONS[quizCurrent];
+  if(answer.toLowerCase() === q.a.toLowerCase()){
+    quizScore++;
+    show('✅ Bonne réponse !');
+    speak('Bonne réponse !');
+  }else{
+    show(`❌ Wrong. La bonne réponse était ${q.a}.`);
+    speak(`Non, la bonne réponse était ${q.a}.`);
+  }
+  quizCurrent++;
+  setTimeout(askNextQuestion, 2000);
+};
+
+// ===== Notes vocales =====
+const voiceNotes = JSON.parse(localStorage.getItem('jarvis_voice_notes')||'[]');
+
+function startVoiceNote(){
+  if(!SpeechRecognition){ setStatus('Reconnaissance vocale non supportée'); return; }
+  const noteRec = new SpeechRecognition();
+  noteRec.lang = 'fr-FR';
+  noteRec.interimResults = false;
+  noteRec.onresult = (event)=>{
+    const text = event.results[0][0].transcript;
+    const note = {text, date: new Date().toLocaleString('fr-FR')};
+    voiceNotes.push(note);
+    localStorage.setItem('jarvis_voice_notes', JSON.stringify(voiceNotes));
+    show(`📝 Note sauvegardée : ${text}`);
+    speak('Note sauvegardée.');
+  };
+  noteRec.onerror = ()=>{ setStatus('Erreur enregistrement note'); };
+  noteRec.start();
+  setStatus('🎤 Parlez maintenant...');
+}
+
+window.showVoiceNotes = function(){
+  const card = document.createElement('div');
+  card.className = 'card';
+  if(voiceNotes.length===0){
+    card.innerHTML = '<strong>📝 Notes vocales</strong><br>Aucune note pour le moment.';
+  }else{
+    let html = '<strong>📝 Notes vocales :</strong><br>';
+    voiceNotes.slice(-5).reverse().forEach(n=>{
+      html += `<br>• ${n.text}<br><small style="color:var(--dim)">${n.date}</small>`;
+    });
+    card.innerHTML = html;
+  }
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
 };
 
 // ===== Événements =====
