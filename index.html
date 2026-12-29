@@ -91,22 +91,40 @@ async function executeTool(v){
       const geoResponse=await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+e(geocodeQuery)+'&limit=1');
       const geoData=await geoResponse.json();
       if(geoData && geoData.length>0){
-        const lat=geoData[0].lat, lon=geoData[0].lon;
-        const displayName=geoData[0].display_name;
+        const cityLat=parseFloat(geoData[0].lat), cityLon=parseFloat(geoData[0].lon);
+        // Use Overpass API to find restaurants/POI around the city
+        const isRestSearch=/restaurant|resto|bar|cafe|café|hotel|hôtel/i.test(v.texte);
+        let overpassQuery='';
+        if(isRestSearch){
+          const poiType=/restaurant|resto/i.test(v.texte)?'restaurant':/bar/i.test(v.texte)?'bar':/cafe|café/i.test(v.texte)?'cafe':/hotel|hôtel/i.test(v.texte)?'hotel':'restaurant';
+          overpassQuery=`[out:json];node["amenity"="${poiType}"](around:3000,${cityLat},${cityLon});out 1;`;
+        }
+        let poiLat=cityLat, poiLon=cityLon, poiName=geoData[0].display_name;
+        if(overpassQuery){
+          try{
+            const overpassResponse=await fetch('https://overpass-api.de/api/interpreter?data='+e(overpassQuery));
+            const overpassData=await overpassResponse.json();
+            if(overpassData.elements && overpassData.elements.length>0){
+              const poi=overpassData.elements[0];
+              poiLat=poi.lat; poiLon=poi.lon;
+              poiName=poi.tags?.name||poiName;
+            }
+          }catch(e){console.error('Overpass error:',e);}
+        }
         // Create OpenStreetMap embed iframe
-        const bbox=(parseFloat(lon)-0.01)+','+(parseFloat(lat)-0.01)+','+(parseFloat(lon)+0.01)+','+(parseFloat(lat)+0.01);
+        const bbox=(poiLon-0.005)+','+(poiLat-0.005)+','+(poiLon+0.005)+','+(poiLat+0.005);
         const iframe=document.createElement('iframe');
-        iframe.src='https://www.openstreetmap.org/export/embed.html?bbox='+bbox+'&layer=mapnik&marker='+lat+','+lon;
+        iframe.src='https://www.openstreetmap.org/export/embed.html?bbox='+bbox+'&layer=mapnik&marker='+poiLat+','+poiLon;
         iframe.style.cssText='width:100%;max-width:520px;height:300px;border:1px solid #24415c;border-radius:12px;margin:8px 0';
         iframe.loading='lazy';
         $('log').append(iframe);
         // Add info and link
         const info=document.createElement('div');
         info.style.cssText='margin:8px 0;padding:12px;background:#0b1a2b;border-radius:8px';
-        info.innerHTML='<strong>'+displayName+'</strong><br><a href="https://www.openstreetmap.org/?mlat='+lat+'&mlon='+lon+'#map=16/'+lat+'/'+lon+'" target="_blank" rel="noopener" style="color:#6fd3ff">Voir sur OpenStreetMap</a>';
+        info.innerHTML='<strong>'+poiName+'</strong><br><a href="https://www.openstreetmap.org/?mlat='+poiLat+'&mlon='+poiLon+'#map=17/'+poiLat+'/'+poiLon+'" target="_blank" rel="noopener" style="color:#6fd3ff">Voir sur OpenStreetMap</a>';
         $('log').append(info);
         $('log').scrollTop=1e9;
-        return 'Carte affichée : '+displayName;
+        return 'Carte affichée : '+poiName;
       }
     }catch(err){
       console.error('Geocoding error:',err);
