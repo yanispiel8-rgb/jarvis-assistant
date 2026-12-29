@@ -197,12 +197,14 @@ body.discreet #log{font-size:18px;text-align:left}
   <button id="moreBtn" onclick="toggleMoreMenu()" aria-label="Plus d'options">⋮ Plus</button>
 </div>
 <div id="moreMenu" hidden style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
+  <button onclick="showDashboard()">📱 Dashboard</button>
+  <button onclick="showContacts()">👥 Contacts</button>
   <button onclick="cycleTheme()">🎨 Thème</button>
   <button onclick="cycleVoice()">🗣️ Voix</button>
   <button onclick="toggleVoiceTranslate()">🌐 Trad</button>
   <button onclick="showStats()">📊 Stats</button>
   <button id="apiEconomyBtn" onclick="apiEconomyMode=!apiEconomyMode;applyApiEconomy()">💾 Éco</button>
-  <button onclick="setNewsInterests()">📰 Intérêts</button>
+  <button onclick="showNewsInterests()">📰 Intérêts</button>
   <button onclick="exportFavorites()">📤 Export</button>
   <button onclick="importFavorites()">📥 Import</button>
 </div>
@@ -1509,19 +1511,27 @@ function getRecentContacts(){
 
 // ===== Actualités personnalisées =====
 let newsInterests = JSON.parse(localStorage.getItem('jarvis_news_interests')||'[]');
-window.setNewsInterests = function(){
-  const interests = ['sport','tech','politique','economie','culture','science'];
-  const current = newsInterests;
-  const idx = interests.findIndex(i=>current.includes(i));
-  const next = interests[(idx+1)%interests.length];
-  if(current.includes(next)){
-    newsInterests = current.filter(i=>i!==next);
+const ALL_NEWS_INTERESTS = ['sport','tech','politique','economie','culture','science','international','environnement','santé','voyage'];
+window.showNewsInterests = function(){
+  const card = document.createElement('div');
+  card.className = 'card';
+  let html = '<strong>📰 Sujets d\'intérêt :</strong><br><br>';
+  ALL_NEWS_INTERESTS.forEach(interest=>{
+    const checked = newsInterests.includes(interest) ? '✅' : '⬜';
+    html += `<a href="#" onclick="toggleNewsInterest('${interest}');return false" style="color:var(--acc)">${checked} ${interest}</a><br>`;
+  });
+  card.innerHTML = html;
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
+};
+window.toggleNewsInterest = function(interest){
+  if(newsInterests.includes(interest)){
+    newsInterests = newsInterests.filter(i=>i!==interest);
   }else{
-    newsInterests.push(next);
+    newsInterests.push(interest);
   }
   localStorage.setItem('jarvis_news_interests', JSON.stringify(newsInterests));
-  setStatus('Intérêts actu : '+(newsInterests.join(', ')||'aucun'));
-  setTimeout(()=>setStatus(''),3000);
+  showNewsInterests(); // Refresh the list
 };
 
 // ===== Gestes tactiles =====
@@ -1540,6 +1550,75 @@ document.addEventListener('touchend', (e)=>{
     if(dx > 0) cycleTheme(); // swipe right
   }
 }, {passive:true});
+
+// ===== Dashboard split view (weather + route side by side) =====
+async function showDashboard(){
+  const container = document.createElement('div');
+  container.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;max-width:520px;margin:8px 0';
+  
+  // Left: Weather
+  const weatherCard = document.createElement('div');
+  weatherCard.className = 'card';
+  weatherCard.style.cssText = 'margin:0;max-width:none';
+  weatherCard.innerHTML = '<strong>🌤 Météo</strong><br>Chargement...';
+  container.append(weatherCard);
+  
+  // Right: Route
+  const routeCard = document.createElement('div');
+  routeCard.className = 'card';
+  routeCard.style.cssText = 'margin:0;max-width:none';
+  routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Chargement...';
+  container.append(routeCard);
+  
+  $('log').append(container);
+  $('log').scrollTop = 1e9;
+  
+  // Load weather for Paris (default)
+  const w = await getWeather('Paris');
+  if(w){
+    weatherCard.innerHTML = `<strong>${weatherEmoji(w.code)} ${w.city}</strong><br>🌡 ${w.temp}°C · 💨 ${w.wind} km/h`;
+  }else{
+    weatherCard.innerHTML = '<strong>🌤 Météo</strong><br>Indisponible';
+  }
+  
+  // Load route Paris -> Namur (default)
+  try{
+    const orig = await geocodeWithFallback('Paris');
+    const dest = await geocodeWithFallback('Namur');
+    if(orig && dest){
+      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${orig.lon},${orig.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
+      const osrmR = await fetch(osrmUrl);
+      const osrmD = await osrmR.json();
+      if(osrmD.routes && osrmD.routes.length>0){
+        const km = (osrmD.routes[0].distance/1000).toFixed(0);
+        const min = Math.round(osrmD.routes[0].duration/60);
+        routeCard.innerHTML = `<strong>🗺 Paris → Namur</strong><br>📍 ${km} km · ⏱ ${min} min`;
+      }else{
+        routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Indisponible';
+      }
+    }else{
+      routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Indisponible';
+    }
+  }catch(e){
+    routeCard.innerHTML = '<strong>🗺 Itinéraire</strong><br>Erreur';
+  }
+}
+
+// ===== Contacts =====
+window.showContacts = function(){
+  const contacts = getRecentContacts();
+  const card = document.createElement('div');
+  card.className = 'card';
+  if(contacts.length>0){
+    let html = '<strong>👥 Contacts récents :</strong><br>';
+    contacts.forEach(c=>{ html += `• ${c}<br>`; });
+    card.innerHTML = html;
+  }else{
+    card.innerHTML = '<strong>👥 Contacts</strong><br>Aucun contact récent. Envoyez un message pour en ajouter.';
+  }
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
+};
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
@@ -1599,8 +1678,8 @@ if(SpeechRecognition){
 if(SpeechRecognition){
   setTimeout(()=>{
     toggleWakeWord(); updateWakeButton();
-    setStatus('💡 Dites "Jarvis" puis votre question. Parlez clair, peu de bruit.');
-    setTimeout(()=>setStatus(''),5000);
+    setStatus('💡 Dites "Jarvis" puis votre question. Swipe droite = changer thème. ⋮ Plus = plus d\'options.');
+    setTimeout(()=>setStatus(''),7000);
   }, 2000);
 }
 
