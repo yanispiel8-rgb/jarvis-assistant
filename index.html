@@ -455,16 +455,6 @@ async function askGroq(messages){
     body:JSON.stringify({
       model:'openai/gpt-oss-120b',
       messages:messages,
-      tools:[{type:'function',function:{
-        name:'preparer_action',
-        description:'Affiche un bouton/carte qui ouvre une application. Apps : google, youtube, maps, spotify, whatsapp, mail, agenda. Pour maps : mets SEULEMENT la ville dans texte.',
-        parameters:{type:'object',properties:{
-          app:{type:'string',enum:Object.keys(CONFIG.apps)},
-          texte:{type:'string'}, titre:{type:'string'},
-          debut:{type:'string'}, fin:{type:'string'}
-        },required:['app','texte']}
-      }}],
-      tool_choice:'auto',
       temperature:0.7,
       max_tokens:500
     })
@@ -493,29 +483,55 @@ async function ask(q){
   const msgs = [...hist.slice(-10), {role:'user', content:q}];
   const intro = {role:'system', content:
     `Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. `+
-    `Pour agir dans une appli, utilise l'outil preparer_action. `+
-    `Pour une recherche web, utilise app='google'. `+
-    `Pour maps/restaurants/lieux, utilise app='maps' et mets SEULEMENT la ville ou adresse dans texte. `+
+    `Si la personne veut ouvrir une application ou faire une recherche, termine ta réponse avec un JSON sur une nouvelle ligne au format : `+
+    `{"action":"nom_app","texte":"recherche ou ville"}. `+
+    `Apps disponibles : google, youtube, maps, spotify, whatsapp, mail, agenda. `+
+    `Pour maps/restaurants/lieux, utilise "maps" et mets SEULEMENT la ville dans texte. `+
+    `Pour une recherche web classique, utilise "google". `+
+    `Exemple : "Je vais ouvrir Google Maps pour vous.\n{\"action\":\"maps\",\"texte\":\"Coutances\"}" `+
     `Tu ne peux ni lire les applis ni valider à la place de la personne. `+
     `Date et heure : ${new Date().toLocaleString('fr-FR')}.`
   };
 
   try{
     let responseMsg = await askGroq([intro, ...msgs]);
-    if(responseMsg.tool_calls && responseMsg.tool_calls.length>0){
-      for(const toolCall of responseMsg.tool_calls){
-        const args = JSON.parse(toolCall.function.arguments);
-        const result = await executeTool(args);
-        msgs.push(responseMsg);
-        msgs.push({role:'tool', tool_call_id:toolCall.id, content:result});
-      }
-      responseMsg = await askGroq([intro, ...msgs]);
+    let content = responseMsg.content;
+    
+    // Check for JSON action at the end of the response
+    const jsonMatch = content.match(/\{[^{}]*"action"[^{}]*\}/);
+    if(jsonMatch){
+      try{
+        const action = JSON.parse(jsonMatch[0]);
+        if(action.action && CONFIG.apps[action.action]){
+          // Remove JSON from displayed text
+          content = content.replace(jsonMatch[0],'').trim();
+          out.textContent = content;
+          // Execute the action
+          await executeTool(action);
+          // Ask LLM for a follow-up confirmation
+          msgs.push({role:'assistant', content:content});
+          msgs.push({role:'user', content:'Action exécutée. Confirme brièvement à l\'utilisateur.'});
+          const followUp = await askGroq([intro, ...msgs]);
+          if(followUp.content){
+            const finalOut = show(followUp.content);
+            hist = [...msgs, {role:'assistant', content:followUp.content}].slice(-CONFIG.maxHistory);
+            saveHist();
+            setStatus('');
+            speak(followUp.content);
+          }
+          busy = false;
+          showBusy(false);
+          return;
+        }
+      }catch(e){ console.error('JSON parse error:',e); }
     }
-    out.textContent = responseMsg.content;
-    hist = [...msgs, {role:'assistant', content:responseMsg.content}].slice(-CONFIG.maxHistory);
+    
+    // No action, just display response
+    out.textContent = content;
+    hist = [...msgs, {role:'assistant', content:content}].slice(-CONFIG.maxHistory);
     saveHist();
     setStatus('');
-    speak(responseMsg.content);
+    speak(content);
   }catch(err){
     mode='idle';
     out.textContent='';
