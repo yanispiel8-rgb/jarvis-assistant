@@ -322,12 +322,12 @@ async function updateWeather(){
 updateWeather();
 setInterval(updateWeather, 600000);
 
-// ===== Orbe de particules améliorée =====
-const P = Array.from({length:1200},(_,i)=>({
-  a: Math.acos(1-2*(i+.5)/1200), // spherical distribution
-  b: i*2.39996, // golden angle spiral
-  size: 2 + Math.random()*3, // varied particle sizes
-  hue: 190 + Math.random()*60 // cyan to purple hue range
+// ===== Orbe de particules optimisée pour fluidité =====
+const P = Array.from({length:400},(_,i)=>({
+  a: Math.acos(1-2*(i+.5)/400),
+  b: i*2.39996,
+  size: 2 + Math.random()*2,
+  hue: 190 + Math.random()*60
 }));
 function draw(t){
   t = still?0:t/1000;
@@ -335,10 +335,7 @@ function draw(t){
   energy += (goal-energy)*0.08;
   x.clearRect(0,0,600,600);
   
-  // Glow effect
-  x.shadowBlur = 8;
-  x.shadowColor = 'rgba(111,211,255,0.5)';
-  
+  // No shadowBlur - too expensive for mobile
   for(const p of P){
     const r = 190*(1+energy*0.18*Math.sin(p.a*6+t*5)+0.04*Math.sin(p.b+t));
     const b = p.b + t*(mode==='think'?1.6:0.35);
@@ -346,17 +343,14 @@ function draw(t){
     const alpha = 0.3 + 0.6*(z+1)/2;
     const px = 300 + r*Math.sin(p.a)*Math.cos(b);
     const py = 300 + r*Math.cos(p.a);
-    const size = p.size + z*2;
+    const size = p.size + z;
     
-    // Color gradient based on particle hue and depth
     const hue = p.hue + z*20;
     x.fillStyle = `hsla(${hue}, 80%, 70%, ${alpha})`;
-    x.beginPath();
-    x.arc(px, py, Math.max(1, size), 0, Math.PI*2);
-    x.fill();
+    // fillRect is faster than arc() on mobile
+    x.fillRect(px, py, Math.max(1, size), Math.max(1, size));
   }
   
-  x.shadowBlur = 0;
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
