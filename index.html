@@ -2228,7 +2228,9 @@ const QUIZ_LEVELS = {
       {q:'Quelle est la capitale de la France ?', a:'Paris', options:['Paris','Lyon','Marseille']},
       {q:'Combien de jours dans une semaine ?', a:'7', options:['5','7','10']},
       {q:'Quelle est la couleur du ciel par temps clair ?', a:'Bleu', options:['Rouge','Bleu','Vert']},
-      {q:'Combien font 2 plus 2 ?', a:'4', options:['3','4','5']}
+      {q:'Combien font 2 plus 2 ?', a:'4', options:['3','4','5']},
+      {q:'Combien de pattes a un chat ?', a:'4', options:['2','4','6']},
+      {q:'Quelle est la couleur de l\'herbe ?', a:'Verte', options:['Bleue','Verte','Rouge']}
     ]
   },
   2: { // Moyen
@@ -2237,7 +2239,9 @@ const QUIZ_LEVELS = {
       {q:'Quelle est la plus grande planète du système solaire ?', a:'Jupiter', options:['Mars','Jupiter','Saturne']},
       {q:'Combien font 7 fois 8 ?', a:'56', options:['54','56','64']},
       {q:'Dans quel pays se trouve la tour Eiffel ?', a:'France', options:['Italie','France','Espagne']},
-      {q:'Quel est le plus grand océan du monde ?', a:'Pacifique', options:['Atlantique','Pacifique','Indien']}
+      {q:'Quel est le plus grand océan du monde ?', a:'Pacifique', options:['Atlantique','Pacifique','Indien']},
+      {q:'Combien font 9 fois 9 ?', a:'81', options:['72','81','90']},
+      {q:'Quelle est la capitale de l\'Italie ?', a:'Rome', options:['Milan','Rome','Venise']}
     ]
   },
   3: { // Difficile
@@ -2246,7 +2250,9 @@ const QUIZ_LEVELS = {
       {q:'Quelle est la capitale de l\'Australie ?', a:'Canberra', options:['Sydney','Canberra','Melbourne']},
       {q:'Quel gaz les plantes absorbent-elles ?', a:'CO2', options:['O2','CO2','N2']},
       {q:'Quelle est la plus longue rivière de France ?', a:'Loire', options:['Seine','Loire','Rhône']},
-      {q:'Qui a peint la Joconde ?', a:'Léonard de Vinci', options:['Van Gogh','Léonard de Vinci','Picasso']}
+      {q:'Qui a peint la Joconde ?', a:'Léonard de Vinci', options:['Van Gogh','Léonard de Vinci','Picasso']},
+      {q:'Combien font 12 fois 12 ?', a:'144', options:['132','144','156']},
+      {q:'Quelle est la capitale du Japon ?', a:'Tokyo', options:['Kyoto','Tokyo','Osaka']}
     ]
   },
   4: { // Expert
@@ -2255,7 +2261,9 @@ const QUIZ_LEVELS = {
       {q:'Quel est le plus petit os du corps humain ?', a:'L\'étrier', options:['Le fémur','L\'étrier','Le crâne']},
       {q:'Quelle est la formule chimique de l\'eau ?', a:'H2O', options:['CO2','H2O','O2']},
       {q:'Quel pays a inventé le papier ?', a:'Chine', options:['Inde','Chine','Égypte']},
-      {q:'Quelle est la vitesse de la lumière ?', a:'300 000 km/s', options:['150 000 km/s','300 000 km/s','500 000 km/s']}
+      {q:'Quelle est la vitesse de la lumière ?', a:'300 000 km/s', options:['150 000 km/s','300 000 km/s','500 000 km/s']},
+      {q:'Combien font 13 fois 13 ?', a:'169', options:['156','169','182']},
+      {q:'Qui a écrit "Les Misérables" ?', a:'Victor Hugo', options:['Balzac','Hugo','Zola']}
     ]
   },
   5: { // Maître
@@ -2264,7 +2272,9 @@ const QUIZ_LEVELS = {
       {q:'Quel est le nombre premier entre 20 et 30 ?', a:'23', options:['21','23','27']},
       {q:'Qui a découvert la pénicilline ?', a:'Alexander Fleming', options:['Pasteur','Fleming','Einstein']},
       {q:'Quelle est la capitale du Canada ?', a:'Ottawa', options:['Toronto','Ottawa','Vancouver']},
-      {q:'Quel est le symbole chimique de l\'or ?', a:'Au', options:['Ag','Au','Fe']}
+      {q:'Quel est le symbole chimique de l\'or ?', a:'Au', options:['Ag','Au','Fe']},
+      {q:'Combien font 17 fois 17 ?', a:'289', options:['272','289','306']},
+      {q:'Quelle est la plus grande île du monde ?', a:'Groenland', options:['Madagascar','Groenland','Bornéo']}
     ]
   }
 };
@@ -2274,13 +2284,25 @@ let quizCurrent = 0;
 let quizScore = 0;
 let quizLevel = 1;
 let currentQuestions = [];
+let quizLocked = false; // Prevent double-clicks skipping questions
+
+function shuffleArray(arr){
+  const a = [...arr];
+  for(let i=a.length-1; i>0; i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 function startQuiz(level = 1){
   quizLevel = level;
-  currentQuestions = QUIZ_LEVELS[level].questions;
+  // Shuffle questions for variety each game
+  currentQuestions = shuffleArray(QUIZ_LEVELS[level].questions);
   quizActive = true;
   quizCurrent = 0;
   quizScore = 0;
+  quizLocked = false;
   show(`🎯 Niveau ${level} : ${QUIZ_LEVELS[level].name}`);
   askNextQuestion();
 }
@@ -2310,7 +2332,8 @@ function askNextQuestion(){
 }
 
 window.answerQuiz = function(answer){
-  if(!quizActive) return;
+  if(!quizActive || quizLocked) return; // Prevent double-clicks
+  quizLocked = true; // Lock during transition
   const q = currentQuestions[quizCurrent];
   if(answer.toLowerCase() === q.a.toLowerCase()){
     quizScore++;
@@ -2321,7 +2344,10 @@ window.answerQuiz = function(answer){
     speak(`Non, la bonne réponse était ${q.a}.`);
   }
   quizCurrent++;
-  setTimeout(askNextQuestion, 2000);
+  setTimeout(()=>{
+    askNextQuestion();
+    quizLocked = false; // Unlock for next question
+  }, 2000);
 };
 
 // Quiz level selector
