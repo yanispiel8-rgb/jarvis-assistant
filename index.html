@@ -66,12 +66,29 @@ const tools=[{type:'function',function:{name:'preparer_action',description:'Affi
  parameters:{type:'object',properties:{app:{type:'string',enum:Object.keys(apps)},texte:{type:'string'},titre:{type:'string'},debut:{type:'string'},fin:{type:'string'}},required:['app','texte']}}}];
 async function executeTool(v){
   if(!Object.hasOwn(apps,v.app))throw new Error('application inconnue');
+  // Redirect location-based searches from google to maps
+  const locationKeywords=['restaurant','resto','bar','hotel','hôtel','cafe','café','boulangerie','supermarché','pharmacie','à côté de','pres de','près de','near','around','dans','à ','vers'];
+  const textLower=(v.texte||'').toLowerCase();
+  const isLocationSearch=locationKeywords.some(kw=>textLower.includes(kw));
+  if(v.app==='google' && isLocationSearch){
+    v.app='maps';
+  }
   const url=apps[v.app][1](v);
   // For maps/google, display embedded OpenStreetMap iframe
   if(v.app==='maps'||v.app==='google'){
     try{
-      // Geocode the search query using Nominatim (free, no API key)
-      const geoResponse=await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+e(v.texte)+'&limit=1');
+      // Extract location from search text (e.g., "restaurant italien près de Coutances" -> "Coutances")
+      let geocodeQuery=v.texte;
+      const locationPatterns=[
+        /(?:à côté de|près de|pres de|near|around|dans|à|vers)\s+(.+)/i,
+        /(.+?)(?:\s+restaurant|\s+resto|\s+bar|\s+hôtel|\s+hotel|$)/i
+      ];
+      for(const pattern of locationPatterns){
+        const match=v.texte.match(pattern);
+        if(match && match[1]){geocodeQuery=match[1].trim();break;}
+      }
+      // Geocode the location using Nominatim (free, no API key)
+      const geoResponse=await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+e(geocodeQuery)+'&limit=1');
       const geoData=await geoResponse.json();
       if(geoData && geoData.length>0){
         const lat=geoData[0].lat, lon=geoData[0].lon;
