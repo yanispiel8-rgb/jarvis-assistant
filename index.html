@@ -479,12 +479,37 @@ async function getNews(){
       const r = await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(feed.url));
       const d = await r.json();
       if(d.status==='ok' && d.items && d.items.length>0){
-        return d.items.slice(0,5).map(i=>({
+        let items = d.items.map(i=>({
           title: i.title,
           link: i.link,
           pubDate: i.pubDate,
           source: feed.name
         }));
+        
+        // Filter by selected interests if any
+        if(newsInterests.length > 0){
+          const keywords = {
+            'sport': /sport|football|foot|tennis|rugby|cyclisme|olympique/i,
+            'tech': /tech|techno|numérique|digital|ia|intelligence artificielle|startup|apple|google|microsoft|spacex/i,
+            'politique': /politique|gouvernement|minister|élection|parlement|président|ministre/i,
+            'economie': /économie|economy|budget|entreprise|marché|finance|bourse|inflation/i,
+            'culture': /culture|cinéma|film|musique|livre|littérature|théâtre|expo/i,
+            'science': /science|scientifique|recherche|espace|nasa|climat|environement/i,
+            'international': /international|monde|étranger|guerre|diplomatie|onu/i,
+            'environnement': /environnement|climat|écologie|pollu|réchauffement|nature/i,
+            'santé': /santé|health|médecin|hôpital|virus|pandémie|covid/i,
+            'voyage': /voyage|tourisme|airport|aéroport|vol|hotel/i
+          };
+          items = items.filter(item=>{
+            const title = item.title.toLowerCase();
+            return newsInterests.some(interest=>{
+              const regex = keywords[interest];
+              return regex ? regex.test(item.title) : title.includes(interest.toLowerCase());
+            });
+          });
+        }
+        
+        return items.slice(0,5);
       }
     }catch(e){ console.error('Feed error:', feed.url, e); }
   }
