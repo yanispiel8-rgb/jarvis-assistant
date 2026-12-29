@@ -284,6 +284,97 @@ function sharePOIs(pois, query){
 
 // ===== Exécution des outils =====
 async function executeTool(v){
+  // Route/itinéraire with OSRM
+  if(v.app==='route'){
+    try{
+      // Geocode origin and destination
+      const geocode = async (query)=>{
+        const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+encodeURIComponent(query)+'&limit=1');
+        const d = await r.json();
+        return d.length>0 ? {lat:parseFloat(d[0].lat), lon:parseFloat(d[0].lon), name:d[0].display_name} : null;
+      };
+      
+      const [orig, dest] = await Promise.all([
+        v.origin ? geocode(v.origin) : null,
+        geocode(v.destination)
+      ]);
+      
+      if(!dest){
+        throw new Error('Destination introuvable: '+v.destination);
+      }
+      const from = orig || dest; // If no origin, start from destination (show destination area)
+      
+      // Get route from OSRM
+      let routeGeo = null;
+      let distance = '', duration = '';
+      if(orig && (orig.lat!==dest.lat || orig.lon!==dest.lon)){
+        try{
+          const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${from.lon},${from.lat};${dest.lon},${dest.lat}?overview=full&geometries=geojson`;
+          const osrmResponse = await fetch(osrmUrl);
+          const osrmData = await osrmResponse.json();
+          if(osrmData.routes && osrmData.routes.length>0){
+            routeGeo = osrmData.routes[0].geometry;
+            const km = (osrmData.routes[0].distance/1000).toFixed(1);
+            const min = Math.round(osrmData.routes[0].duration/60);
+            distance = km+' km';
+            duration = min+' min';
+          }
+        }catch(e){ console.error('OSRM error:',e); }
+      }
+      
+      // Create Leaflet map with route
+      const mapId = 'route-'+Date.now();
+      const mapDiv = document.createElement('div');
+      mapDiv.id = mapId;
+      mapDiv.style.cssText = 'width:100%;max-width:520px;height:350px;border:1px solid var(--border);border-radius:12px;margin:8px 0';
+      $('log').append(mapDiv);
+      
+      setTimeout(()=>{
+        const map = L.map(mapId).setView([dest.lat,dest.lon],12);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+          attribution:'© OpenStreetMap contributors'
+        }).addTo(map);
+        
+        // Add origin marker
+        L.marker([from.lat,from.lon]).addTo(map)
+          .bindPopup('<strong>Départ</strong><br>'+(v.origin||from.name));
+        
+        // Add destination marker
+        L.marker([dest.lat,dest.lon]).addTo(map)
+          .bindPopup('<strong>Arrivée</strong><br>'+v.destination);
+        
+        // Add route polyline
+        if(routeGeo){
+          const latlngs = routeGeo.coordinates.map(c=>[c[1],c[0]]);
+          L.polyline(latlngs, {color:'#6fd3ff', weight:5, opacity:0.8}).addTo(map);
+          map.fitBounds(latlngs, {padding:[30,30]});
+        }else{
+          map.fitBounds([[from.lat,from.lon],[dest.lat,dest.lon]], {padding:[30,30]});
+        }
+      },100);
+      
+      // Info card
+      const infoDiv = document.createElement('div');
+      infoDiv.className = 'card';
+      let infoHtml = `<strong>Itinéraire : ${v.origin||'Votre position'} → ${v.destination}</strong>`;
+      if(distance) infoHtml += `<br>Distance: ${distance} | Durée: ${duration}`;
+      infoHtml += `<br><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(v.origin||from.name)}&destination=${encodeURIComponent(v.destination)}" target="_blank" rel="noopener" style="color:var(--acc)">Ouvrir dans Google Maps pour le guidage</a>`;
+      infoDiv.innerHTML = infoHtml;
+      $('log').append(infoDiv);
+      $('log').scrollTop = 1e9;
+      return 'Itinéraire affiché'+(distance?' ('+distance+', '+duration+')':'');
+      
+    }catch(err){
+      console.error('Route error:',err);
+      const errDiv = document.createElement('div');
+      errDiv.className = 'card';
+      errDiv.style.cssText = 'border-color:#ff6b6b;color:#ff6b6b';
+      errDiv.textContent = 'Erreur itinéraire: '+err.message;
+      $('log').append(errDiv);
+      return 'Erreur itinéraire';
+    }
+  }
+  
   if(v.app==='music_both'){
     // Show both Spotify and YouTube buttons
     const spotifyUrl = 'https://open.spotify.com/search/'+encodeURIComponent(v.texte);
@@ -501,21 +592,35 @@ async function askGroq(messages){
 function detectAction(q){
   const lower = q.toLowerCase();
   
-  // Itinéraire / directions - special handling
-  if(/itinéraire|itinerary|chemin|route|comment aller|directions/.test(lower)){
-    let destination = '';
-    const destPatterns = [
-      /(?:vers|à|pour|depuis|de)\s+(.+)/i,
-      /itinéraire\s+(?:vers|à|pour)\s+(.+)/i
+  // Itinéraire / directions - extract origin and destination
+  if(/itinéraire|itinerary|chemin|route|comment aller|directions|trajet/.test(lower)){
+    let origin = '', destination = '';
+    // Patterns: "de X vers Y", "X vers Y", "X à Y", "X -> Y"
+    const patterns = [
+      /(?:de|depuis)\s+(.+?)\s+(?:vers|à|pour)\s+(.+)/i,
+      /(.+?)\s+(?:vers|à|pour|->|→)\s+(.+)/i,
+      /itinéraire\s+(?:de\s+)?(.+?)\s+(?:vers|à)\s+(.+)/i
     ];
-    for(const p of destPatterns){
+    for(const p of patterns){
       const m = q.match(p);
-      if(m && m[1] && m[1].trim().length>2){ destination = m[1].trim(); break; }
+      if(m && m[1] && m[2]){
+        origin = m[1].trim();
+        destination = m[2].trim();
+        break;
+      }
     }
+    // If only one location, treat as destination
     if(!destination){
-      return {app:'google', texte:'Précisez votre destination. Ex: "Itinéraire vers la tour Eiffel"'};
+      const destPatterns = [/(?:vers|à|pour)\s+(.+)/i];
+      for(const p of destPatterns){
+        const m = q.match(p);
+        if(m && m[1]){ destination = m[1].trim(); break; }
+      }
     }
-    return {app:'maps', texte:destination};
+    if(!destination && !origin){
+      return {app:'google', texte:'Précisez votre trajet. Ex: "Itinéraire de Paris vers Namur"'};
+    }
+    return {app:'route', origin:origin, destination:destination||origin, texte:q};
   }
   
   // Maps / restaurants / lieux
