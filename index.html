@@ -139,7 +139,7 @@ async function ask(q){
  if(!apiKey){$('st').textContent='Entrez votre clé API Groq ci-dessus.';return}
  busy=true;mode='think';$('log').textContent='';show(q,'u');const out=show('…');
  const msgs=[...hist.slice(-10),{role:'user',content:q}];
- const intro={role:'system',content:`Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. Pour agir dans une appli, utilise l'outil preparer_action puis dis de toucher le bouton. Pour une recherche web, utilise app='google'. Tu ne peux ni lire les applis ni valider à la place de la personne : ne prétends jamais avoir fait une action. Date et heure : ${new Date().toLocaleString('fr-FR')}.`};
+ const intro={role:'system',content:`Tu es Jarvis, un assistant vocal. Réponds en français, en 1 à 3 phrases, sans mise en forme. Pour agir dans une appli, utilise l'outil preparer_action puis dis de toucher le bouton. Pour une recherche web, utilise app='google'. Pour maps, utilise app='maps' et mets SEULEMENT la ville ou adresse dans texte (ex: "Coutances", "Tour Eiffel Paris"), pas la recherche complète. Tu ne peux ni lire les applis ni valider à la place de la personne : ne prétends jamais avoir fait une action. Date et heure : ${new Date().toLocaleString('fr-FR')}.`};
  try{
   let responseMsg=await askGroq([intro,...msgs]);
   // Handle tool calls
