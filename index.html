@@ -180,10 +180,36 @@ body.discreet #log{font-size:18px;text-align:left}
   <button id="saveKey">Sauvegarder</button>
 </div>
 
-<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;width:100%;max-width:520px">
-  <button id="chipsToggle" onclick="toggleChips()" aria-label="Afficher/masquer les raccourcis" style="background:var(--card);border:1px solid var(--border);border-radius:99px;padding:6px 12px;font-size:14px;cursor:pointer;">💬 Raccourcis</button>
+<!-- Hamburger menu top-left -->
+<button id="hamburgerBtn" onclick="toggleHamburger()" aria-label="Menu" style="position:fixed;top:12px;left:12px;background:var(--card);border:1px solid var(--border);border-radius:50%;width:40px;height:40px;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:20px;z-index:1002;">☰</button>
+<div id="hamburgerMenu" hidden style="position:fixed;top:60px;left:12px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px;z-index:1001;max-width:280px;max-height:70vh;overflow-y:auto;box-shadow:0 4px 12px rgba(0,0,0,0.3)">
+  <strong style="display:block;margin-bottom:8px;color:var(--acc)">Raccourcis</strong>
+  <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
+    <button class="chip" data-q="Quel temps fait-il ?" style="text-align:left">🌤️ Météo</button>
+    <button class="chip" data-q="Trouve un restaurant près de moi" style="text-align:left">🍽️ Resto</button>
+    <button class="chip" data-q="Mets de la musique" style="text-align:left">🎵 Musique</button>
+    <button class="chip" data-q="Paris vers Namur" style="text-align:left">🗺️ Itinéraire</button>
+    <button class="chip" data-q="Les actualités" style="text-align:left">📰 Infos</button>
+    <button class="chip" data-q="Combien font 15 fois 7" style="text-align:left">🧮 Calc</button>
+  </div>
+  <strong style="display:block;margin-bottom:8px;color:var(--acc)">Options</strong>
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <button onclick="showDashboard()" style="text-align:left">📱 Dashboard</button>
+    <button onclick="showContacts()" style="text-align:left">👥 Contacts</button>
+    <button onclick="initGeolocation()" style="text-align:left">📍 GPS</button>
+    <button onclick="weatherAlertEnabled=!weatherAlertEnabled;localStorage.setItem('jarvis_weather_alert',weatherAlertEnabled?'on':'off');setStatus('Alerte météo '+(weatherAlertEnabled?'ON':'OFF'))" style="text-align:left">🌧️ Alerte</button>
+    <button onclick="cycleTheme()" style="text-align:left">🎨 Thème</button>
+    <button onclick="cycleVoice()" style="text-align:left">🗣️ Voix</button>
+    <button onclick="toggleVoiceTranslate()" style="text-align:left">🌐 Trad</button>
+    <button onclick="showStats()" style="text-align:left">📊 Stats</button>
+    <button id="apiEconomyBtn" onclick="apiEconomyMode=!apiEconomyMode;applyApiEconomy()" style="text-align:left">💾 Éco</button>
+    <button onclick="showNewsInterests()" style="text-align:left">📰 Intérêts</button>
+    <button onclick="exportFavorites()" style="text-align:left">📤 Export</button>
+    <button onclick="importFavorites()" style="text-align:left">📥 Import</button>
+  </div>
 </div>
-<div id="chips">
+
+<div id="chips" style="display:none">
   <button class="chip" data-q="Quel temps fait-il ?">🌤️ Météo</button>
   <button class="chip" data-q="Trouve un restaurant près de moi">🍽️ Resto</button>
   <button class="chip" data-q="Mets de la musique">🎵 Musique</button>
@@ -197,21 +223,6 @@ body.discreet #log{font-size:18px;text-align:left}
   <button id="drivingToggle" aria-label="Mode conduite">🚗 Conduite</button>
   <button id="discreetBtn" onclick="discreetMode=!discreetMode;applyDiscreet()" aria-label="Mode discret">🎭 Discret</button>
   <button id="wakeToggle" onclick="toggleWakeWord()" aria-label="Jarvis on/off">👂 Wake ON</button>
-  <button id="moreBtn" onclick="toggleMoreMenu()" aria-label="Plus d'options">⋮ Plus</button>
-</div>
-<div id="moreMenu" hidden style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:4px">
-  <button onclick="showDashboard()">📱 Dashboard</button>
-  <button onclick="showContacts()">👥 Contacts</button>
-  <button onclick="initGeolocation()">📍 GPS</button>
-  <button onclick="weatherAlertEnabled=!weatherAlertEnabled;localStorage.setItem('jarvis_weather_alert',weatherAlertEnabled?'on':'off');setStatus('Alerte météo '+(weatherAlertEnabled?'ON':'OFF'))">🌧️ Alerte</button>
-  <button onclick="cycleTheme()">🎨 Thème</button>
-  <button onclick="cycleVoice()">🗣️ Voix</button>
-  <button onclick="toggleVoiceTranslate()">🌐 Trad</button>
-  <button onclick="showStats()">📊 Stats</button>
-  <button id="apiEconomyBtn" onclick="apiEconomyMode=!apiEconomyMode;applyApiEconomy()">💾 Éco</button>
-  <button onclick="showNewsInterests()">📰 Intérêts</button>
-  <button onclick="exportFavorites()">📤 Export</button>
-  <button onclick="importFavorites()">📥 Import</button>
 </div>
 <!-- Mic button removed - using "Hey Jarvis" wake word instead -->
 <form id="f"><input id="q" placeholder="Ou écris ici…" autocomplete="off"><button>Envoyer</button></form>
@@ -1459,12 +1470,6 @@ function toggleWakeWord(){
   setTimeout(()=>setStatus(''),3000);
 }
 
-// ===== More menu toggle =====
-function toggleMoreMenu(){
-  const menu = $('moreMenu');
-  menu.hidden = !menu.hidden;
-}
-
 // ===== Wake word toggle with visual state =====
 function updateWakeButton(){
   const btn = $('wakeToggle');
@@ -1946,20 +1951,23 @@ setTimeout(()=>{
   offlineCache.cacheNews();
 }, 10000);
 
-// ===== Chips toggle =====
-let chipsVisible = localStorage.getItem('jarvis_chips_visible')!=='off';
-function applyChipsVisibility(){
-  const chips = $('chips');
-  if(chips) chips.style.display = chipsVisible ? 'flex' : 'none';
-  const btn = $('chipsToggle');
-  if(btn) btn.textContent = chipsVisible ? '💬 Raccourcis' : '💬 +';
-  localStorage.setItem('jarvis_chips_visible', chipsVisible?'on':'off');
+// ===== Hamburger menu =====
+function toggleHamburger(){
+  const menu = $('hamburgerMenu');
+  menu.hidden = !menu.hidden;
 }
-function toggleChips(){
-  chipsVisible = !chipsVisible;
-  applyChipsVisibility();
-}
-applyChipsVisibility();
+// Close hamburger when clicking outside
+document.addEventListener('click', (e)=>{
+  const menu = $('hamburgerMenu');
+  const btn = $('hamburgerBtn');
+  if(menu && !menu.hidden && !menu.contains(e.target) && e.target !== btn){
+    menu.hidden = true;
+  }
+});
+// Chip clicks in hamburger also close it
+document.querySelectorAll('#hamburgerMenu .chip').forEach(chip=>{
+  chip.addEventListener('click', ()=>{ $('hamburgerMenu').hidden = true; });
+});
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
