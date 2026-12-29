@@ -440,32 +440,24 @@ function weatherEmoji(code){
 
 // ===== Actualités RSS =====
 async function getNews(){
-  try{
-    // Use allorigins proxy to bypass CORS, then parse XML
-    const feedUrl = 'https://www.franceinfo.fr/rss.xml';
-    const proxyUrl = 'https://api.allorigins.win/raw?url='+encodeURIComponent(feedUrl);
-    const response = await fetch(proxyUrl);
-    const xmlText = await response.text();
-    const parser = new DOMParser();
-    const xml = parser.parseFromString(xmlText, 'text/xml');
-    const items = xml.querySelectorAll('item');
-    if(items.length>0){
-      return Array.from(items).slice(0,5).map(item=>({
-        title: item.querySelector('title')?.textContent||'',
-        link: item.querySelector('link')?.textContent||'',
-        pubDate: item.querySelector('pubDate')?.textContent||''
-      })).filter(n=>n.title && n.link);
-    }
-  }catch(e){
-    console.error('News error:',e);
-    // Fallback: try rss2json
+  // BBC News RSS via rss2json (confirmed working, free)
+  const feeds = [
+    'https://feeds.bbci.co.uk/news/rss.xml',
+    'https://feeds.bbci.co.uk/news/world/rss.xml'
+  ];
+  for(const feedUrl of feeds){
     try{
-      const r = await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent('https://www.franceinfo.fr/rss.xml'));
+      const r = await fetch('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(feedUrl));
       const d = await r.json();
-      if(d.items && d.items.length>0){
-        return d.items.slice(0,5).map(i=>({title:i.title, link:i.link, pubDate:i.pubDate}));
+      if(d.status==='ok' && d.items && d.items.length>0){
+        return d.items.slice(0,5).map(i=>({
+          title: i.title,
+          link: i.link,
+          pubDate: i.pubDate,
+          source: d.feed.title
+        }));
       }
-    }catch(e2){ console.error('RSS2JSON fallback error:',e2); }
+    }catch(e){ console.error('Feed error:', feedUrl, e); }
   }
   return null;
 }
