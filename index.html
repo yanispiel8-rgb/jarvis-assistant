@@ -64,25 +64,42 @@ const apps={
 };
 const tools=[{type:'function',function:{name:'preparer_action',description:'Affiche un bouton qui ouvre une application avec le contenu prérempli. La personne doit toucher le bouton puis valider elle-même. texte = recherche ou message. Apps disponibles : google (recherche web), youtube, maps, spotify, whatsapp, mail, agenda. Pour agenda : titre, debut et fin au format AAAAMMJJTHHMMSS.',
  parameters:{type:'object',properties:{app:{type:'string',enum:Object.keys(apps)},texte:{type:'string'},titre:{type:'string'},debut:{type:'string'},fin:{type:'string'}},required:['app','texte']}}}];
-function executeTool(v){
+async function executeTool(v){
   if(!Object.hasOwn(apps,v.app))throw new Error('application inconnue');
   const url=apps[v.app][1](v);
-  // For maps, display embedded iframe instead of link
+  // For maps/google, display embedded OpenStreetMap iframe
   if(v.app==='maps'||v.app==='google'){
-    const iframe=document.createElement('iframe');
-    iframe.src=v.app==='maps'
-      ?'https://maps.google.com/maps?q='+e(v.texte)+'&output=embed'
-      :url;
-    iframe.style.cssText='width:100%;max-width:520px;height:300px;border:1px solid #24415c;border-radius:12px;margin:8px 0';
-    iframe.loading='lazy';
-    $('log').append(iframe);
-    // Also add a link to open in new tab
+    try{
+      // Geocode the search query using Nominatim (free, no API key)
+      const geoResponse=await fetch('https://nominatim.openstreetmap.org/search?format=json&q='+e(v.texte)+'&limit=1');
+      const geoData=await geoResponse.json();
+      if(geoData && geoData.length>0){
+        const lat=geoData[0].lat, lon=geoData[0].lon;
+        const displayName=geoData[0].display_name;
+        // Create OpenStreetMap embed iframe
+        const bbox=(parseFloat(lon)-0.01)+','+(parseFloat(lat)-0.01)+','+(parseFloat(lon)+0.01)+','+(parseFloat(lat)+0.01);
+        const iframe=document.createElement('iframe');
+        iframe.src='https://www.openstreetmap.org/export/embed.html?bbox='+bbox+'&layer=mapnik&marker='+lat+','+lon;
+        iframe.style.cssText='width:100%;max-width:520px;height:300px;border:1px solid #24415c;border-radius:12px;margin:8px 0';
+        iframe.loading='lazy';
+        $('log').append(iframe);
+        // Add info and link
+        const info=document.createElement('div');
+        info.style.cssText='margin:8px 0;padding:12px;background:#0b1a2b;border-radius:8px';
+        info.innerHTML='<strong>'+displayName+'</strong><br><a href="https://www.openstreetmap.org/?mlat='+lat+'&mlon='+lon+'#map=16/'+lat+'/'+lon+'" target="_blank" rel="noopener" style="color:#6fd3ff">Voir sur OpenStreetMap</a>';
+        $('log').append(info);
+        $('log').scrollTop=1e9;
+        return 'Carte affichée : '+displayName;
+      }
+    }catch(err){
+      console.error('Geocoding error:',err);
+    }
+    // Fallback: simple link
     const a=document.createElement('a');
-    a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Ouvrir dans un nouvel onglet';
-    a.style.cssText='display:inline-block;margin:4px 8px;padding:8px 16px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff;text-decoration:none';
+    a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Ouvrir '+apps[v.app][0];
+    a.style.cssText='display:inline-block;margin:8px;padding:10px 18px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff;text-decoration:none';
     $('log').append(a);
-    $('log').scrollTop=1e9;
-    return 'Carte affichée. Vous pouvez l\'agrandir en touchant le lien.';
+    return 'Bouton affiché.';
   }
   const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent='Ouvrir '+apps[v.app][0];
   a.style.cssText='display:inline-block;margin:8px;padding:10px 18px;border:1px solid #6fd3ff;border-radius:99px;color:#6fd3ff;text-decoration:none';
@@ -124,7 +141,7 @@ async function ask(q){
   if(responseMsg.tool_calls && responseMsg.tool_calls.length>0){
     for(const toolCall of responseMsg.tool_calls){
       const args=JSON.parse(toolCall.function.arguments);
-      const result=executeTool(args);
+      const result=await executeTool(args);
       msgs.push(responseMsg);
       msgs.push({role:'tool',tool_call_id:toolCall.id,content:result});
     }
