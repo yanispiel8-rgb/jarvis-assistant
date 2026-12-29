@@ -10,6 +10,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
 <script src="https://unpkg.com/three@0.160.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://unpkg.com/three@0.160.0/examples/js/loaders/OBJLoader.js"></script>
 <script src="https://unpkg.com/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
 <style>
 :root{
@@ -2589,6 +2590,7 @@ if('serviceWorker' in navigator){
 // ===== 3D Gallery (Three.js) =====
 let threeScene = null, threeCamera = null, threeRenderer = null, threeControls = null;
 let threeAnimationId = null;
+let currentGLTFLoader = null;
 
 function initThreeJS(containerId){
   const container = document.getElementById(containerId);
@@ -2624,32 +2626,68 @@ function initThreeJS(containerId){
   return {scene:threeScene, camera:threeCamera, renderer:threeRenderer, controls:threeControls};
 }
 
-function addPrimitive3D(type){
+function addPrimitive3D(type, params = {}){
   if(!threeScene) return;
   let geometry, material, mesh;
-  const color = 0x6fd3ff;
+  const color = params.color || 0x6fd3ff;
   
   switch(type){
     case 'cube':
-      geometry = new THREE.BoxGeometry(1,1,1);
+      geometry = new THREE.BoxGeometry(params.w||1, params.h||1, params.d||1);
       material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
       break;
     case 'sphere':
-      geometry = new THREE.SphereGeometry(0.7, 32, 32);
+      geometry = new THREE.SphereGeometry(params.r||0.7, 32, 32);
       material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
       break;
     case 'torus':
-      geometry = new THREE.TorusGeometry(0.7, 0.3, 16, 100);
+      geometry = new THREE.TorusGeometry(params.r||0.7, params.tube||0.3, 16, 100);
       material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
       break;
     case 'cone':
-      geometry = new THREE.ConeGeometry(0.7, 1.5, 32);
+      geometry = new THREE.ConeGeometry(params.r||0.7, params.h||1.5, 32);
       material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
       break;
     case 'torusKnot':
-      geometry = new THREE.TorusKnotGeometry(0.5, 0.15, 100, 16);
+      geometry = new THREE.TorusKnotGeometry(params.r||0.5, params.tube||0.15, 100, 16);
       material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
       break;
+    case 'star': {
+      // Custom star shape with N points
+      const points = params.points || 5;
+      const outerR = params.outerR || 1;
+      const innerR = params.innerR || 0.5;
+      const shape = new THREE.Shape();
+      for(let i=0; i<points*2; i++){
+        const angle = (i / (points*2)) * Math.PI * 2;
+        const r = i % 2 === 0 ? outerR : innerR;
+        const x = Math.cos(angle) * r;
+        const y = Math.sin(angle) * r;
+        if(i===0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      }
+      shape.closePath();
+      geometry = new THREE.ExtrudeGeometry(shape, {depth: params.depth||0.3, bevelEnabled:true});
+      material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
+      break;
+    }
+    case 'polygon': {
+      // Custom polygon with N sides
+      const sides = params.sides || 6;
+      const radius = params.radius || 1;
+      const shape = new THREE.Shape();
+      for(let i=0; i<sides; i++){
+        const angle = (i / sides) * Math.PI * 2;
+        const x = Math.cos(angle) * radius;
+        const y = Math.sin(angle) * radius;
+        if(i===0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      }
+      shape.closePath();
+      geometry = new THREE.ExtrudeGeometry(shape, {depth: params.depth||0.3, bevelEnabled:true});
+      material = new THREE.MeshPhongMaterial({color, emissive:0x112244});
+      break;
+    }
     default:
       geometry = new THREE.BoxGeometry(1,1,1);
       material = new THREE.MeshPhongMaterial({color});
@@ -2658,6 +2696,44 @@ function addPrimitive3D(type){
   mesh = new THREE.Mesh(geometry, material);
   threeScene.add(mesh);
   return mesh;
+}
+
+function loadGLTF3D(url){
+  if(!threeScene || typeof THREE === 'undefined' || !THREE.GLTFLoader) return;
+  const loader = new THREE.GLTFLoader();
+  loader.load(url, (gltf)=>{
+    clear3DScene();
+    threeScene.add(gltf.scene);
+    // Auto-center and scale
+    const box = new THREE.Box3().setFromObject(gltf.scene);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const scale = 2 / maxDim;
+    gltf.scene.scale.set(scale, scale, scale);
+    gltf.scene.position.sub(center.multiplyScalar(scale));
+  }, undefined, (err)=>{
+    console.error('GLTF load error:', err);
+    setStatus('Erreur chargement modèle 3D');
+  });
+}
+
+function loadOBJ3D(url){
+  if(!threeScene || typeof THREE === 'undefined') return;
+  // Simple OBJ loader (basic, no materials)
+  fetch(url).then(r=>r.text()).then(text=>{
+    const loader = new THREE.OBJLoader ? new THREE.OBJLoader() : null;
+    if(loader){
+      clear3DScene();
+      const obj = loader.parse(text);
+      threeScene.add(obj);
+    } else {
+      setStatus('OBJLoader non disponible');
+    }
+  }).catch(err=>{
+    console.error('OBJ load error:', err);
+    setStatus('Erreur chargement OBJ');
+  });
 }
 
 function clear3DScene(){
@@ -2689,7 +2765,7 @@ window.show3DGallery = function(){
   // Controls overlay
   const controls = document.createElement('div');
   controls.style.cssText = 'position:absolute;top:8px;left:8px;right:8px;display:flex;gap:4px;flex-wrap:wrap;z-index:10';
-  const shapes = ['cube','sphere','torus','cone','torusKnot'];
+  const shapes = ['cube','sphere','torus','cone','torusKnot','star','polygon'];
   shapes.forEach(shape=>{
     const btn = document.createElement('button');
     btn.textContent = shape;
@@ -2697,6 +2773,20 @@ window.show3DGallery = function(){
     btn.onclick = ()=>{ clear3DScene(); addPrimitive3D(shape); };
     controls.append(btn);
   });
+  
+  // Custom shape button
+  const customBtn = document.createElement('button');
+  customBtn.textContent = '⚙️ Custom';
+  customBtn.style.cssText = 'background:var(--acc);color:var(--bg);border:none;border-radius:99px;padding:4px 10px;font-size:12px;cursor:pointer';
+  customBtn.onclick = ()=> showCustomShapeCreator();
+  controls.append(customBtn);
+  
+  // Upload button
+  const uploadBtn = document.createElement('button');
+  uploadBtn.textContent = '📤 Upload';
+  uploadBtn.style.cssText = 'background:var(--card);border:1px solid var(--border);color:var(--fg);border-radius:99px;padding:4px 10px;font-size:12px;cursor:pointer';
+  uploadBtn.onclick = ()=> showUpload3D();
+  controls.append(uploadBtn);
   
   const closeBtn = document.createElement('button');
   closeBtn.textContent = '✕';
@@ -2714,6 +2804,98 @@ window.show3DGallery = function(){
     addPrimitive3D('torusKnot'); // Default shape
     animate3D();
   }, 100);
+};
+
+// Custom shape creator with parameters
+window.showCustomShapeCreator = function(){
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <strong>⚙️ Créer une forme personnalisée</strong><br><br>
+    <label>Type :</label>
+    <select id="customShapeType" style="width:100%;margin:4px 0;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+      <option value="star">⭐ Étoile</option>
+      <option value="polygon">⬡ Polygone</option>
+      <option value="cube">📦 Cube</option>
+      <option value="sphere">⚽ Sphère</option>
+    </select>
+    <label>Paramètres :</label>
+    <input id="customParam1" type="number" placeholder="Paramètre 1 (ex: points=5)" style="width:100%;margin:4px 0;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+    <input id="customParam2" type="number" placeholder="Paramètre 2 (ex: rayon=1)" style="width:100%;margin:4px 0;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+    <input id="customParam3" type="number" placeholder="Paramètre 3 (ex: profondeur=0.3)" style="width:100%;margin:4px 0;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+    <br>
+    <button class="chip" onclick="createCustomShape()" style="margin-top:8px">✨ Créer la forme</button>
+    <button class="chip" onclick="this.closest('.card').remove()" style="margin-top:8px">Annuler</button>
+  `;
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
+};
+
+window.createCustomShape = function(){
+  const type = document.getElementById('customShapeType').value;
+  const p1 = parseFloat(document.getElementById('customParam1').value) || undefined;
+  const p2 = parseFloat(document.getElementById('customParam2').value) || undefined;
+  const p3 = parseFloat(document.getElementById('customParam3').value) || undefined;
+  
+  const params = {};
+  if(type==='star'){
+    if(p1) params.points = p1;
+    if(p2) params.outerR = p2;
+    if(p3) params.innerR = p3;
+  } else if(type==='polygon'){
+    if(p1) params.sides = p1;
+    if(p2) params.radius = p2;
+    if(p3) params.depth = p3;
+  } else if(type==='cube'){
+    if(p1) params.w = p1;
+    if(p2) params.h = p2;
+    if(p3) params.d = p3;
+  } else if(type==='sphere'){
+    if(p1) params.r = p1;
+  }
+  
+  clear3DScene();
+  addPrimitive3D(type, params);
+  document.querySelector('.card:last-child')?.remove();
+  setStatus('Forme personnalisée créée !');
+  setTimeout(()=>setStatus(''),2000);
+};
+
+// Upload 3D file (.obj or .glb)
+window.showUpload3D = function(){
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.obj,.glb,.gltf';
+  input.onchange = (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev)=>{
+      const ext = file.name.split('.').pop().toLowerCase();
+      if(ext==='obj'){
+        // Parse OBJ content
+        clear3DScene();
+        if(THREE.OBJLoader){
+          const loader = new THREE.OBJLoader();
+          const obj = loader.parse(ev.target.result);
+          threeScene.add(obj);
+          setStatus('Modèle OBJ chargé !');
+        } else {
+          setStatus('OBJLoader non disponible');
+        }
+      } else if(ext==='glb' || ext==='gltf'){
+        // For GLB/GLTF, create blob URL and load
+        const blob = new Blob([ev.target.result], {type:'model/gltf-binary'});
+        const url = URL.createObjectURL(blob);
+        clear3DScene();
+        loadGLTF3D(url);
+        setStatus('Modèle GLB chargé !');
+      }
+    };
+    if(file.name.endsWith('.obj')) reader.readAsText(file);
+    else reader.readAsArrayBuffer(file);
+  };
+  input.click();
 };
 
 // ===== Événements =====
