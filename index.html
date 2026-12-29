@@ -187,6 +187,12 @@ body.driving #mic{padding:20px 50px;font-size:20px}
 <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
   <button id="soundToggle" aria-label="Activer/désactiver le son">🔊 Son</button>
   <button id="drivingToggle" aria-label="Mode conduite">🚗 Conduite</button>
+  <button onclick="cycleTheme()" aria-label="Changer la couleur">🎨 Thème</button>
+  <button onclick="toggleVoiceTranslate()" aria-label="Traduction vocale">🌐 Trad</button>
+  <button onclick="toggleWakeWord()" aria-label="Hey Jarvis">👂 Wake</button>
+  <button onclick="showStats()" aria-label="Statistiques">📊 Stats</button>
+  <button onclick="exportFavorites()" aria-label="Exporter favoris">📤 Fav</button>
+  <button onclick="importFavorites()" aria-label="Importer favoris">📥 Fav</button>
 </div>
 <button id="mic" hidden aria-label="Microphone, appuyez pour parler">Parler</button>
 <form id="f"><input id="q" placeholder="Ou écris ici…" autocomplete="off"><button>Envoyer</button></form>
@@ -493,6 +499,35 @@ if('Notification' in window && Notification.permission==='default'){
 
 // ===== Exécution des outils =====
 async function executeTool(v){
+  // Image search
+  if(v.app==='image_search'){
+    searchImages(v.texte);
+    return 'Recherche d\'images ouverte dans Google.';
+  }
+  
+  // Voice translation
+  if(v.app==='voice_translate'){
+    try{
+      const translation = await translate(v.texte, v.target);
+      // Display and speak in target language
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `<strong>🌐 Traduction :</strong><br><em>${translation}</em>`;
+      $('log').append(card);
+      $('log').scrollTop = 1e9;
+      // Speak in target language
+      if(soundEnabled && window.speechSynthesis){
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(translation);
+        u.lang = v.target==='en'?'en-US':v.target==='es'?'es-ES':'fr-FR';
+        setTimeout(()=>speechSynthesis.speak(u), 100);
+      }
+      return 'Traduction : '+translation;
+    }catch(err){
+      return 'Erreur de traduction';
+    }
+  }
+  
   // Draft message for WhatsApp/Snapchat/SMS - LLM writes, user copies and sends
   if(v.app==='draft_message'){
     try{
@@ -926,6 +961,18 @@ function detectAction(q){
   if(/email|e-mail|mail|courriel/.test(lower)) return {app:'mail', texte:q};
   if(/agenda|rendez-vous|rdv|calendrier|évenement|evenement/.test(lower)) return {app:'agenda', texte:q, titre:q};
   
+  // Image search
+  if(/photo|image|photos|images|montre.*photo|montre.*image/.test(lower)){
+    return {app:'image_search', texte:q};
+  }
+  
+  // Voice translation: "traduis en anglais que..." or "dis en anglais que..."
+  const voiceTransMatch = q.match(/(?:traduis|dis|dit|parle)\s+(?:en|en|to)\s+(anglais|anglais|espagnol|français|english|spanish|french)\s+(?:que|que|that)\s+(.+)/i);
+  if(voiceTransMatch){
+    const target = /anglais|english/i.test(voiceTransMatch[1]) ? 'en' : /espagnol|spanish/i.test(voiceTransMatch[1]) ? 'es' : 'fr';
+    return {app:'voice_translate', texte:voiceTransMatch[2], target};
+  }
+  
   return {app:'google', texte:q};
 }
 
@@ -935,6 +982,8 @@ async function ask(q){
   if(!q || busy) return;
   if(!apiKey){ setStatus('Entrez votre clé API Groq ci-dessus.'); return; }
 
+  trackUsage('total');
+
   busy = true; mode = 'think'; showBusy(true);
   $('log').textContent = '';
   show(q,'u');
@@ -943,7 +992,7 @@ async function ask(q){
   const action = detectAction(q);
   const isAction = action.app !== 'google' ||
     CONFIG.locationKeywords.some(kw=>q.toLowerCase().includes(kw)) ||
-    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder/.test(q.toLowerCase());
+    /restaurant|resto|bar|cafe|café|hotel|hôtel|pizza|itinéraire|youtube|spotify|whatsapp|snapchat|snap|sms|message|email|agenda|rdv|musique|music|chanson|playlist|album|météo|meteo|temps|actualité|news|calc|convert|traduis|rappelle|reminder|photo|image|traduis|dis en|parle en/.test(q.toLowerCase());
 
   if(isAction){
     out.textContent = 'J\'exécute...';
@@ -1034,6 +1083,161 @@ $('infoBtn').onclick = async ()=>{
     setTimeout(()=>setStatus(''), 3000);
   }
 };
+
+// ===== Statistiques d'usage =====
+const stats = JSON.parse(localStorage.getItem('jarvis_stats')||'{"total":0,"byApp":{}}');
+function trackUsage(app){
+  stats.total++;
+  stats.byApp[app] = (stats.byApp[app]||0)+1;
+  localStorage.setItem('jarvis_stats', JSON.stringify(stats));
+}
+window.showStats = function(){
+  const apps = Object.entries(stats.byApp).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  let html = `<strong>📊 Statistiques d'usage</strong><br>Total: ${stats.total} requêtes<br><br>`;
+  apps.forEach(([app,count])=>{ html += `${app}: ${count}×<br>`; });
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = html;
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
+};
+
+// ===== Mode nuit auto =====
+function autoNightMode(){
+  const hour = new Date().getHours();
+  const savedTheme = localStorage.getItem('jarvis_theme');
+  if(!savedTheme){ // Only auto if user hasn't manually set
+    if(hour >= 20 || hour < 7){
+      if(theme !== 'dark'){ theme = 'dark'; applyTheme(theme); }
+    } else {
+      if(theme !== 'light'){ theme = 'light'; applyTheme(theme); }
+    }
+  }
+}
+autoNightMode();
+setInterval(autoNightMode, 300000); // Every 5 min
+
+// ===== Thèmes custom =====
+const THEMES = {
+  blue:   {acc:'#6fd3ff', bg:'#040a14', card:'#0b1a2b'},
+  green:  {acc:'#6fff9f', bg:'#040a14', card:'#0b1a2b'},
+  purple: {acc:'#b06fff', bg:'#0a0414', card:'#1a0b2b'},
+  orange: {acc:'#ff9f6f', bg:'#140a04', card:'#2b1a0b'}
+};
+let currentTheme = localStorage.getItem('jarvis_custom_theme')||'blue';
+function applyCustomTheme(name){
+  const t = THEMES[name] || THEMES.blue;
+  document.documentElement.style.setProperty('--acc', t.acc);
+  document.documentElement.style.setProperty('--bg', t.bg);
+  document.documentElement.style.setProperty('--card', t.card);
+  localStorage.setItem('jarvis_custom_theme', name);
+  currentTheme = name;
+}
+applyCustomTheme(currentTheme);
+window.cycleTheme = function(){
+  const names = Object.keys(THEMES);
+  const idx = names.indexOf(currentTheme);
+  const next = names[(idx+1)%names.length];
+  applyCustomTheme(next);
+  setStatus('Thème : '+next);
+  setTimeout(()=>setStatus(''),2000);
+};
+
+// ===== Export/Favoris JSON =====
+window.exportFavorites = function(){
+  const data = JSON.stringify(favorites, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'jarvis-favoris.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  setStatus('Favoris exportés !');
+  setTimeout(()=>setStatus(''),3000);
+};
+window.importFavorites = function(){
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.json';
+  input.onchange = (e)=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev)=>{
+      try{
+        const imported = JSON.parse(ev.target.result);
+        if(Array.isArray(imported)){
+          favorites = imported;
+          localStorage.setItem('jarvis_favs', JSON.stringify(favorites));
+          setStatus('Favoris importés ! ('+favorites.length+' éléments)');
+        }
+      }catch(err){ setStatus('Fichier invalide'); }
+      setTimeout(()=>setStatus(''),3000);
+    };
+    reader.readAsText(file);
+  };
+  input.click();
+};
+
+// ===== Raccourcis clavier =====
+document.addEventListener('keydown', (e)=>{
+  if(e.key==='/' && document.activeElement.tagName!=='INPUT'){
+    e.preventDefault();
+    $('q').focus();
+  }
+  if(e.key==='Escape'){
+    $('q').blur();
+    if(recognition && listening) recognition.stop();
+  }
+});
+
+// ===== Recherche d'images =====
+function searchImages(query){
+  const url = 'https://www.google.com/search?tbm=isch&q='+encodeURIComponent(query);
+  window.open(url, '_blank');
+}
+
+// ===== Traduction vocale =====
+let voiceTranslateMode = false;
+function toggleVoiceTranslate(){
+  voiceTranslateMode = !voiceTranslateMode;
+  setStatus(voiceTranslateMode ? '🌐 Mode traduction vocale ON' : 'Mode traduction OFF');
+  setTimeout(()=>setStatus(''),3000);
+}
+
+// ===== Hey Jarvis wake word =====
+let wakeWordActive = false;
+let wakeRecognition = null;
+function toggleWakeWord(){
+  if(!SpeechRecognition){ setStatus('Reconnaissance vocale non supportée'); return; }
+  wakeWordActive = !wakeWordActive;
+  if(wakeWordActive){
+    wakeRecognition = new SpeechRecognition();
+    wakeRecognition.continuous = true;
+    wakeRecognition.interimResults = false;
+    wakeRecognition.lang = 'fr-FR';
+    wakeRecognition.onresult = (event)=>{
+      for(let i=event.resultIndex;i<event.results.length;i++){
+        const text = event.results[i][0].transcript.toLowerCase();
+        if(/jarvis|hey jarvis|ok jarvis/.test(text)){
+          setStatus('🎤 "Hey Jarvis" détecté !');
+          if(recognition && !listening){
+            heard=''; listening=true; $('mic').textContent='Terminé'; mode='listen';
+            recognition.start();
+          }
+          setTimeout(()=>setStatus(''),3000);
+        }
+      }
+    };
+    wakeRecognition.onend = ()=>{ if(wakeWordActive) setTimeout(()=>{ try{wakeRecognition.start();}catch(e){} }, 1000); };
+    wakeRecognition.onerror = ()=>{ if(wakeWordActive) setTimeout(()=>{ try{wakeRecognition.start();}catch(e){} }, 2000); };
+    try{ wakeRecognition.start(); }catch(e){}
+    setStatus('👂 "Hey Jarvis" activé !');
+  }else{
+    if(wakeRecognition) wakeRecognition.stop();
+    setStatus('Wake word désactivé');
+  }
+  setTimeout(()=>setStatus(''),3000);
+}
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
