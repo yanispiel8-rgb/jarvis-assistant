@@ -239,7 +239,11 @@ function applyTheme(t){
   localStorage.setItem('jarvis_theme',t);
 }
 applyTheme(theme);
-$('themeToggle').onclick = ()=>{ theme = theme==='dark'?'light':'dark'; applyTheme(theme); };
+$('themeToggle').onclick = ()=>{ 
+  theme = theme==='dark'?'light':'dark'; 
+  applyTheme(theme);
+  localStorage.setItem('jarvis_theme_manual', Date.now().toString());
+};
 
 // ===== Son =====
 function applySound(){
@@ -1104,8 +1108,10 @@ window.showStats = function(){
 // ===== Mode nuit auto =====
 function autoNightMode(){
   const hour = new Date().getHours();
-  const savedTheme = localStorage.getItem('jarvis_theme');
-  if(!savedTheme){ // Only auto if user hasn't manually set
+  // Only auto-apply if user hasn't manually overridden in last 30 min
+  const manualOverride = parseInt(localStorage.getItem('jarvis_theme_manual')||'0');
+  const isManualOverride = (Date.now() - manualOverride) < 30*60*1000;
+  if(!isManualOverride){
     if(hour >= 20 || hour < 7){
       if(theme !== 'dark'){ theme = 'dark'; applyTheme(theme); }
     } else {
