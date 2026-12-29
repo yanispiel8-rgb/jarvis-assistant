@@ -322,12 +322,24 @@ async function executeTool(v){
         }catch(e){ console.error('OSRM error:',e); }
       }
       
-      // Create Leaflet map with route
+      // Create Leaflet map with route and overlay info banner
       const mapId = 'route-'+Date.now();
+      const mapContainer = document.createElement('div');
+      mapContainer.style.cssText = 'position:relative;width:100%;max-width:520px;margin:8px 0';
+      
       const mapDiv = document.createElement('div');
       mapDiv.id = mapId;
-      mapDiv.style.cssText = 'width:100%;max-width:520px;height:350px;border:1px solid var(--border);border-radius:12px;margin:8px 0';
-      $('log').append(mapDiv);
+      mapDiv.style.cssText = 'width:100%;height:350px;border:1px solid var(--border);border-radius:12px';
+      mapContainer.append(mapDiv);
+      
+      // Overlay banner with distance/duration on top of map
+      if(distance || duration){
+        const banner = document.createElement('div');
+        banner.style.cssText = 'position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1000;background:rgba(4,10,20,0.85);color:#e8f4ff;padding:8px 16px;border-radius:99px;font-size:14px;font-weight:600;white-space:nowrap;backdrop-filter:blur(4px);border:1px solid #24415c';
+        banner.innerHTML = `📍 ${distance} · ⏱ ${duration}`;
+        mapContainer.append(banner);
+      }
+      $('log').append(mapContainer);
       
       setTimeout(()=>{
         const map = L.map(mapId).setView([dest.lat,dest.lon],12);
@@ -353,12 +365,11 @@ async function executeTool(v){
         }
       },100);
       
-      // Info card
+      // Info card - just the Google Maps link (distance/duration now on map overlay)
       const infoDiv = document.createElement('div');
       infoDiv.className = 'card';
-      let infoHtml = `<strong>Itinéraire : ${v.origin||'Votre position'} → ${v.destination}</strong>`;
-      if(distance) infoHtml += `<br>Distance: ${distance} | Durée: ${duration}`;
-      infoHtml += `<br><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(v.origin||from.name)}&destination=${encodeURIComponent(v.destination)}" target="_blank" rel="noopener" style="color:var(--acc)">Ouvrir dans Google Maps pour le guidage</a>`;
+      let infoHtml = `<strong>${v.origin||'Départ'} → ${v.destination}</strong>`;
+      infoHtml += `<br><a href="https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(v.origin||from.name)}&destination=${encodeURIComponent(v.destination)}" target="_blank" rel="noopener" style="color:var(--acc)">📱 Ouvrir dans Google Maps pour le guidage turn-by-turn</a>`;
       infoDiv.innerHTML = infoHtml;
       $('log').append(infoDiv);
       $('log').scrollTop = 1e9;
