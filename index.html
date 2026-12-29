@@ -494,16 +494,7 @@ function weatherEmoji(code){
 // ===== Actualités RSS =====
 async function getNews(){
   // Choose feed based on current language
-  const feeds = currentLang === 'fr' ? [
-    {url: 'https://www.lemonde.fr/rss/une.xml', name: 'Le Monde'},
-    {url: 'https://www.lefigaro.fr/rss/figaro_actualites.xml', name: 'Le Figaro'}
-  ] : currentLang === 'es' ? [
-    {url: 'https://elpais.com/rss/actualidad.xml', name: 'El País'},
-    {url: 'https://feeds.bbci.co.uk/news/rss.xml', name: 'BBC News'}
-  ] : [
-    {url: 'https://feeds.bbci.co.uk/news/rss.xml', name: 'BBC News'},
-    {url: 'https://feeds.bbci.co.uk/news/world/rss.xml', name: 'BBC World'}
-  ];
+  const feeds = NEWS_SOURCES[currentLang] || NEWS_SOURCES.fr;
   
   for(const feed of feeds){
     try{
@@ -705,6 +696,10 @@ async function executeTool(v){
       ]);
       if(!dest) throw new Error('Destination introuvable: '+v.destination);
       const from = orig || dest;
+      
+      // Track frequent places
+      if(v.destination) memory.trackPlace(v.destination);
+      if(v.origin) memory.trackPlace(v.origin);
       
       let routeGeo = null, distance = '', duration = '';
       let transportOptions = [];
@@ -1223,6 +1218,10 @@ async function ask(q){
       setStatus('Timeout - réessayez');
     }
   }, 60000);
+  
+  // Detect preferences from user message
+  memory.detectPreference(q);
+  
   $('log').textContent = '';
   show(q,'u');
   const out = show('…');
@@ -1274,7 +1273,7 @@ async function ask(q){
       const confirmText = toolResult || 'Action exécutée.';
       out.textContent = confirmText;
       hist = [...hist, {role:'user', content:q}, {role:'assistant', content:confirmText}].slice(-CONFIG.maxHistory);
-      saveHist(); setStatus(''); speak(confirmText);
+      saveHist(); memory.addSummary(q, confirmText); setStatus(''); speak(confirmText);
     }catch(err){
       out.textContent='';
       if(err.message.includes('Rate limit')||err.message.includes('Limit')) setStatus('Limite API. Attendez 10s.');
@@ -1287,12 +1286,17 @@ async function ask(q){
   // Simple question
   const msgs = [...hist.slice(-10), {role:'user', content:q}];
   const langNames = {fr:'français',en:'anglais',es:'espagnol'};
-  const intro = {role:'system', content:`Tu es Jarvis, un assistant vocal. Réponds en ${langNames[currentLang]}, en 1 à 3 phrases, de façon brève. Date : ${new Date().toLocaleString(currentLang==='fr'?'fr-FR':currentLang==='en'?'en-US':'es-ES')}.`};
+  const memoryContext = memory.getContext();
+  const intro = {role:'system', content:
+    `Tu es Jarvis, un assistant vocal. Réponds en ${langNames[currentLang]}, en 1 à 3 phrases, de façon brève. `+
+    (memoryContext ? `Contexte utilisateur : ${memoryContext} ` : '')+
+    `Date : ${new Date().toLocaleString(currentLang==='fr'?'fr-FR':currentLang==='en'?'en-US':'es-ES')}.`
+  };
   try{
     const responseMsg = await askGroq([intro, ...msgs]);
     out.textContent = responseMsg.content;
     hist = [...msgs, {role:'assistant', content:responseMsg.content}].slice(-CONFIG.maxHistory);
-    saveHist(); setStatus(''); speak(responseMsg.content);
+    saveHist(); memory.addSummary(q, responseMsg.content); setStatus(''); speak(responseMsg.content);
   }catch(err){
     mode='idle'; out.textContent='';
     if(err.message.includes('Rate limit')||err.message.includes('Limit')) setStatus('Limite API (10 req/min). Attendez 10s.');
@@ -1983,6 +1987,96 @@ document.addEventListener('click', (e)=>{
 document.querySelectorAll('#hamburgerMenu .chip').forEach(chip=>{
   chip.addEventListener('click', ()=>{ $('hamburgerMenu').hidden = true; });
 });
+
+// ===== Mémoire intelligente (long-term context) =====
+const memory = {
+  preferences: JSON.parse(localStorage.getItem('jarvis_preferences')||'{}'),
+  frequentPlaces: JSON.parse(localStorage.getItem('jarvis_frequent_places')||'[]'),
+  conversationSummary: JSON.parse(localStorage.getItem('jarvis_conv_summary')||'[]'),
+  
+  // Detect preferences from user messages
+  detectPreference(text){
+    const lower = text.toLowerCase();
+    // Music preferences
+    if(/jazz|rock|pop|classique|rap|electro|hip-hop/.test(lower)){
+      const genre = lower.match(/(jazz|rock|pop|classique|rap|electro|hip-hop)/i)?.[1];
+      if(genre) this.preferences.favoriteGenre = genre.toLowerCase();
+    }
+    // Food preferences
+    if(/végétarien|végétarienne|vegan|halal|kasher/.test(lower)){
+      this.preferences.diet = lower.match(/(végétarien|végétarienne|vegan|halal|kasher)/i)?.[1]?.toLowerCase();
+    }
+    // Favorite city
+    const cityMatch = lower.match(/(?:j'?aime|j'adore|préféré|favori)\s+(?:la\s+)?ville\s+de\s+(\w+)/i);
+    if(cityMatch) this.preferences.favoriteCity = cityMatch[1];
+    
+    this.save();
+  },
+  
+  // Track frequent places from routes
+  trackPlace(city){
+    const lower = city.toLowerCase();
+    const existing = this.frequentPlaces.find(p=>p.name.toLowerCase()===lower);
+    if(existing){
+      existing.count++;
+      existing.lastVisit = Date.now();
+    }else{
+      this.frequentPlaces.push({name:city, count:1, lastVisit:Date.now()});
+    }
+    // Keep top 10
+    this.frequentPlaces.sort((a,b)=>b.count-a.count);
+    this.frequentPlaces = this.frequentPlaces.slice(0,10);
+    this.save();
+  },
+  
+  // Add to conversation summary
+  addSummary(userText, assistantText){
+    this.conversationSummary.push({
+      q: userText.slice(0,100),
+      a: assistantText.slice(0,100),
+      date: Date.now()
+    });
+    // Keep last 20 summaries
+    this.conversationSummary = this.conversationSummary.slice(-20);
+    this.save();
+  },
+  
+  // Get context for LLM (preferences + frequent places)
+  getContext(){
+    let ctx = '';
+    if(this.preferences.favoriteGenre) ctx += `L'utilisateur aime la musique ${this.preferences.favoriteGenre}. `;
+    if(this.preferences.diet) ctx += `L'utilisateur suit un régime ${this.preferences.diet}. `;
+    if(this.preferences.favoriteCity) ctx += `La ville préférée de l'utilisateur est ${this.preferences.favoriteCity}. `;
+    if(this.frequentPlaces.length>0){
+      ctx += `Lieux fréquents : ${this.frequentPlaces.slice(0,3).map(p=>p.name).join(', ')}. `;
+    }
+    return ctx;
+  },
+  
+  save(){
+    localStorage.setItem('jarvis_preferences', JSON.stringify(this.preferences));
+    localStorage.setItem('jarvis_frequent_places', JSON.stringify(this.frequentPlaces));
+    localStorage.setItem('jarvis_conv_summary', JSON.stringify(this.conversationSummary));
+  }
+};
+
+// ===== Sources RSS élargies =====
+const NEWS_SOURCES = {
+  fr: [
+    {url: 'https://www.lemonde.fr/rss/une.xml', name: 'Le Monde'},
+    {url: 'https://www.lefigaro.fr/rss/figaro_actualites.xml', name: 'Le Figaro'},
+    {url: 'https://www.france24.com/fr/rss.xml', name: 'France 24'}
+  ],
+  en: [
+    {url: 'https://feeds.bbci.co.uk/news/rss.xml', name: 'BBC News'},
+    {url: 'https://feeds.bbci.co.uk/news/world/rss.xml', name: 'BBC World'},
+    {url: 'https://rss.cnn.com/rss/edition.rss', name: 'CNN'}
+  ],
+  es: [
+    {url: 'https://elpais.com/rss/actualidad.xml', name: 'El País'},
+    {url: 'https://feeds.bbci.co.uk/news/rss.xml', name: 'BBC News'}
+  ]
+};
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
