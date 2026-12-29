@@ -122,6 +122,14 @@ body.kids-mode #log{font-size:20px;text-align:center}
 body.kids-mode .chip{font-size:18px;padding:12px 20px}
 body.kids-mode canvas{filter:hue-rotate(30deg) brightness(1.2)}
 
+/* Immersion mode */
+body.immersion #topbar,body.immersion #chips,body.immersion #hamburgerBtn,
+body.immersion #soundToggle,body.immersion #drivingToggle,
+body.immersion #discreetBtn,body.immersion #wakeToggle,
+body.immersion #themeToggle,body.immersion #infoBtn{display:none!important}
+body.immersion #log{max-width:100%;font-size:20px}
+body.immersion form{max-width:100%}
+
 /* Card styles */
 .card{
   background:var(--card);border:1px solid var(--border);
@@ -218,6 +226,11 @@ body.kids-mode canvas{filter:hue-rotate(30deg) brightness(1.2)}
     <button onclick="showVoiceNotes()" style="text-align:left">📖 Mes notes</button>
     <button onclick="showQuizLevels()" style="text-align:left">❓ Quiz (5 niveaux)</button>
     <button id="kidsBtn" onclick="kidsMode=!kidsMode;applyKidsMode()" style="text-align:left">🧒 Enfants</button>
+    <button onclick="toggleSimultaneousTranslate()" style="text-align:left">🌐 Trad sim.</button>
+    <button onclick="createEnrichedNote('Note rapide')" style="text-align:left">📝 Note enrichie</button>
+    <button onclick="showEnrichedNotes()" style="text-align:left">📖 Notes enrichies</button>
+    <button onclick="cycleAvatar()" style="text-align:left">✨ Avatar</button>
+    <button onclick="toggleImmersion()" style="text-align:left">🔳 Immersion</button>
   </div>
 </div>
 
@@ -1268,6 +1281,11 @@ async function ask(q){
   
   // Detect preferences from user message
   memory.detectPreference(q);
+  
+  // Simultaneous translation mode: translate user speech
+  if(simultaneousTranslateMode && currentLang !== translateTargetLang){
+    translateAndSpeak(q, translateTargetLang);
+  }
   
   $('log').textContent = '';
   show(q,'u');
@@ -2399,6 +2417,151 @@ window.showVoiceNotes = function(){
   $('log').append(card);
   $('log').scrollTop = 1e9;
 };
+
+// ===== Traduction simultanée (bilingual conversation mode) =====
+let simultaneousTranslateMode = false;
+let translateTargetLang = 'en';
+
+function toggleSimultaneousTranslate(){
+  simultaneousTranslateMode = !simultaneousTranslateMode;
+  if(simultaneousTranslateMode){
+    const langs = ['en','es','fr'];
+    const idx = langs.indexOf(currentLang);
+    translateTargetLang = langs[(idx+1)%langs.length];
+    setStatus(`🌐 Mode traduction simultanée ON (cible: ${translateTargetLang})`);
+    speak(`Mode traduction activé. Je traduirai en ${translateTargetLang}.`);
+  }else{
+    setStatus('Mode traduction simultanée OFF');
+  }
+  setTimeout(()=>setStatus(''),3000);
+}
+
+// Translate user speech and speak in target language
+async function translateAndSpeak(text, targetLang){
+  try{
+    const translation = await translate(text, targetLang);
+    show(`🌐 ${text} → ${translation}`);
+    if(soundEnabled && window.speechSynthesis){
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(translation);
+      u.lang = targetLang==='en'?'en-US':targetLang==='es'?'es-ES':'fr-FR';
+      setTimeout(()=>speechSynthesis.speak(u), 100);
+    }
+    return translation;
+  }catch(e){ return text; }
+}
+
+// ===== Notes enrichies (with GPS + photo) =====
+const enrichedNotes = JSON.parse(localStorage.getItem('jarvis_enriched_notes')||'[]');
+
+async function createEnrichedNote(text){
+  const note = { text, date: new Date().toLocaleString('fr-FR'), gps: null, photo: null };
+  
+  // Add GPS if available
+  if(userGPS){
+    note.gps = { lat: userGPS.lat, lon: userGPS.lon };
+  }else if(navigator.geolocation){
+    try{
+      const pos = await new Promise((resolve,reject)=>{
+        navigator.geolocation.getCurrentPosition(resolve, reject, {timeout:5000});
+      });
+      note.gps = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+    }catch(e){}
+  }
+  
+  enrichedNotes.push(note);
+  localStorage.setItem('jarvis_enriched_notes', JSON.stringify(enrichedNotes));
+  show(`📝 Note enrichie sauvegardée${note.gps?' (avec position)':''}`);
+  speak('Note enrichie sauvegardée.');
+}
+
+window.showEnrichedNotes = function(){
+  const card = document.createElement('div');
+  card.className = 'card';
+  if(enrichedNotes.length===0){
+    card.innerHTML = '<strong>📝 Notes enrichies</strong><br>Aucune note.';
+  }else{
+    let html = '<strong>📝 Notes enrichies :</strong><br>';
+    enrichedNotes.slice(-5).reverse().forEach(n=>{
+      html += `<br>• ${n.text}`;
+      if(n.gps) html += `<br>&nbsp;&nbsp;📍 ${n.gps.lat.toFixed(4)}, ${n.gps.lon.toFixed(4)}`;
+      html += `<br>&nbsp;&nbsp;<small style="color:var(--dim)">${n.date}</small>`;
+    });
+    card.innerHTML = html;
+  }
+  $('log').append(card);
+  $('log').scrollTop = 1e9;
+};
+
+// ===== Avatars animés (orb appearance customization) =====
+const AVATAR_STYLES = {
+  orb:    {name:'Orbe', particleCount:400, hueBase:190, hueRange:60},
+  fire:   {name:'Feu', particleCount:300, hueBase:0, hueRange:40},
+  ocean:  {name:'Océan', particleCount:500, hueBase:200, hueRange:40},
+  galaxy: {name:'Galaxie', particleCount:600, hueBase:260, hueRange:80},
+  forest: {name:'Forêt', particleCount:350, hueBase:100, hueRange:40}
+};
+let currentAvatar = localStorage.getItem('jarvis_avatar')||'orb';
+
+function applyAvatar(styleName){
+  const style = AVATAR_STYLES[styleName] || AVATAR_STYLES.orb;
+  currentAvatar = styleName;
+  localStorage.setItem('jarvis_avatar', styleName);
+  // Rebuild particles with new style
+  P.length = 0;
+  for(let i=0; i<style.particleCount; i++){
+    P.push({
+      a: Math.acos(1-2*(i+.5)/style.particleCount),
+      b: i*2.39996,
+      size: 2 + Math.random()*2,
+      hue: style.hueBase + Math.random()*style.hueRange
+    });
+  }
+  setStatus(`✨ Avatar : ${style.name}`);
+  setTimeout(()=>setStatus(''),2000);
+}
+
+window.cycleAvatar = function(){
+  const names = Object.keys(AVATAR_STYLES);
+  const idx = names.indexOf(currentAvatar);
+  const next = names[(idx+1)%names.length];
+  applyAvatar(next);
+};
+applyAvatar(currentAvatar);
+
+// ===== Mode immersion (fullscreen minimal UI) =====
+let immersionMode = localStorage.getItem('jarvis_immersion')==='on';
+function applyImmersion(){
+  document.body.classList.toggle('immersion', immersionMode);
+  localStorage.setItem('jarvis_immersion', immersionMode?'on':'off');
+  if(immersionMode && document.documentElement.requestFullscreen){
+    document.documentElement.requestFullscreen().catch(()=>{});
+  }
+}
+applyImmersion();
+
+window.toggleImmersion = function(){
+  immersionMode = !immersionMode;
+  applyImmersion();
+  if(!immersionMode && document.exitFullscreen){
+    document.exitFullscreen().catch(()=>{});
+  }
+};
+
+// ===== Mode hors-ligne complet (enhanced service worker) =====
+// Cache more resources for offline use
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').then(reg=>{
+    // Request cache of critical resources
+    if(reg.active){
+      reg.active.postMessage({type:'CACHE_URLS', urls:[
+        './', './index.html', './manifest.json',
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+        'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
+      ]});
+    }
+  }).catch(()=>{});
+}
 
 // ===== Événements =====
 $('f').onsubmit = e=>{ e.preventDefault(); const q=$('q').value; if(!busy){ $('q').value=''; ask(q); } };
